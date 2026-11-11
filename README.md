@@ -32,7 +32,7 @@ are parsed entirely in the browser, so your data never leaves your device.
 
 | Layer | Tool |
 |-------|------|
-| Backend | Python / FastAPI · Uvicorn (port **8002**) · google-genai (Gemini `gemini-2.5-flash`) |
+| Backend | Python / FastAPI · Uvicorn (port **8002**) · google-genai (Gemini `gemini-3.6-flash`) |
 | Frontend | React 19 + Vite (base `/projects/ai-dashboard/`) |
 | Parsing | PapaParse (CSV) + SheetJS/xlsx (Excel) in a Web Worker |
 | Charts | Recharts · client-side aggregation engine |
@@ -123,7 +123,7 @@ The AI generates a comprehensive dashboard (4-5 KPIs + 7-10 varied charts) and t
 chatbot can return an updated spec to edit it live.
 
 Requires `GEMINI_API_KEY` in `.env` (reuses the tienmai-space key). Model is set via
-`GEMINI_MODEL` (default `gemini-2.5-flash`).
+`GEMINI_MODEL` (default `gemini-3.6-flash`).
 
 ---
 
