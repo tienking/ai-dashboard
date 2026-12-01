@@ -123,7 +123,10 @@ The AI generates a comprehensive dashboard (4-5 KPIs + 7-10 varied charts) and t
 chatbot can return an updated spec to edit it live.
 
 Requires `GEMINI_API_KEY` in `.env` (reuses the tienmai-space key). Model is set via
-`GEMINI_MODEL` (default `gemini-3.6-flash`).
+`GEMINI_MODEL` (default `gemini-3.6-flash`). Optional `GEMINI_BASE_URL` / `GEMINI_RELAY_TOKEN` send the calls
+through a relay (see below); empty = call Google directly.
+
+**Gemini relay.** Google refuses Gemini calls from the Racknerd VPS IP ("User location is not supported"), so on the VPS all Gemini calls go through the Cloudflare Worker `gemini-relay` (`https://gemini-relay.tienmai.workers.dev`). It forwards `/v1beta/...` to `generativelanguage.googleapis.com` only when the `x-relay-token` header matches its `RELAY_TOKEN` secret; the Gemini key still travels as usual. Leave `GEMINI_BASE_URL` empty to call Google directly (local development).
 
 ---
 

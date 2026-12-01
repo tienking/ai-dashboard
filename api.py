@@ -3,11 +3,11 @@ from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from google import genai
 from google.genai import types
-from config import GEMINI_API_KEY, GEMINI_MODEL
+from config import GEMINI_API_KEY, GEMINI_HTTP_OPTIONS, GEMINI_MODEL
 import json
 import re
 
-client = genai.Client(api_key=GEMINI_API_KEY)
+client = genai.Client(api_key=GEMINI_API_KEY, http_options=GEMINI_HTTP_OPTIONS)
 router = APIRouter()
 
 # ── Models ─────────────────────────────────────────────────────────────────────
