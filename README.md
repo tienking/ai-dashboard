@@ -147,3 +147,11 @@ systemctl restart ai-dashboard
 ```
 
 Add the blocks from `deploy/nginx-snippet.conf` to the tienmai Nginx server block.
+
+The service (`deploy/ai-dashboard.service`) runs as its own system user `ai-dashboard`, not root; it reads only its `.env` and writes no files. One-time setup:
+
+```bash
+useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ai-dashboard
+chown root:ai-dashboard /root/projects/ai-dashboard/.env && chmod 640 /root/projects/ai-dashboard/.env
+cp deploy/ai-dashboard.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now ai-dashboard
+```
