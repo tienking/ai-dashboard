@@ -78,12 +78,13 @@ export default function App() {
   const parsing = staged.some((f) => f.status === "parsing");
 
   // ── AI ──
-  // ds: the dataset; opts: { request, answers, allowQuestions, language? } (language: the dataset's)
+  // ds: the dataset; opts: { request, answers, allowQuestions, language?, auto? }
+  // (language: the dataset's; auto: the request is one the AI suggested from the data)
   const runGenerate = useCallback(async (ds, opts) => {
     setGenerating(true); setError(""); setNote(""); setQuestions(null);
     // the request being worked on is the dataset's request from now on (answers go with it)
     const lang = opts.language || languageOf(ds);
-    ds = { ...ds, request: opts.request || "", language: lang };
+    ds = { ...ds, request: opts.request || "", requestAuto: !!(opts.request && opts.auto), language: lang };
     setDataset(ds);
     try {
       let m = makeModel(modelOf(ds));
@@ -103,7 +104,9 @@ export default function App() {
         if (!clean?.charts?.length) throw new Error("The AI's dashboard didn't match the data. Please try again.");
         if (dropped.length) setNote(`Left out ${dropped.length} chart(s) that didn't match the data: ${dropped.join(", ")}.`);
         setSpec(clean);
-        const next = { ...ds, request: opts.request || "", answers: opts.answers || [], spec: clean };
+        // no request: the AI set one from the data — shown (and kept) as the dashboard's request
+        const auto = !opts.request && out.request;
+        const next = { ...ds, request: auto ? out.request : opts.request || "", requestAuto: auto ? true : ds.requestAuto, answers: opts.answers || [], spec: clean };
         setDataset(next);
         await saveDataset(next);
         refreshSaved();
@@ -139,8 +142,9 @@ export default function App() {
     if (!spec) { const next = { ...dataset, language: lang }; setDataset(next); saveDataset(next); return; }
     setRetitling(true); setError("");
     try {
-      const nextSpec = await retitle(spec, lang);
-      const next = { ...dataset, language: lang, spec: nextSpec };
+      const out = await retitle(spec, lang, dataset.requestAuto ? dataset.request : "");
+      const nextSpec = out.spec;
+      const next = { ...dataset, language: lang, spec: nextSpec, ...(dataset.requestAuto && out.request ? { request: out.request } : {}) };
       setSpec(nextSpec); setDataset(next);
       await saveDataset(next);
       refreshSaved();
@@ -248,7 +252,7 @@ export default function App() {
               <label htmlFor="request" style={{ ...label, display: "block", marginBottom: 8 }}>YOUR REQUEST (OPTIONAL)</label>
               <textarea id="request" value={request} onChange={(e) => setRequest(e.target.value)} placeholder={`What dashboard do you want? ${EXAMPLES}`} style={textarea} />
               <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 6, lineHeight: 1.6 }}>
-                Write in any language. If something is unclear, the AI asks you first, with answers to pick.
+                Write in any language. If something is unclear, the AI asks you first, with answers to pick. Left empty, the AI sets one from your data.
               </p>
             </div>
 
@@ -332,7 +336,7 @@ export default function App() {
                 <>
                   <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`What dashboard do you want? ${EXAMPLES}`} style={{ ...textarea, minHeight: 64 }} autoFocus />
                   <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
-                    <button onClick={() => { setEditing(false); rememberLanguage(draftLang); runGenerate({ ...dataset, request: draft.trim() }, { request: draft.trim(), answers: [], allowQuestions: true, language: draftLang }); }}
+                    <button onClick={() => { setEditing(false); rememberLanguage(draftLang); const r = draft.trim(), same = dataset.requestAuto && r === dataset.request; runGenerate({ ...dataset, request: r }, { request: r, answers: [], allowQuestions: !same, auto: same, language: draftLang }); }}
                       disabled={generating} style={{ ...primary, fontSize: 12, padding: "6px 14px" }}>✦ Rebuild</button>
                     <button onClick={() => setEditing(false)} style={btn}>Cancel</button>
                     <span style={{ ...label, fontSize: 11, marginLeft: 6 }}>DASHBOARD LANGUAGE</span>
@@ -342,7 +346,9 @@ export default function App() {
               ) : (
                 <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ ...label, fontSize: 11, marginBottom: 4 }}>REQUEST</div>
+                    <div style={{ ...label, fontSize: 11, marginBottom: 4 }}>
+                      REQUEST{dataset.requestAuto && <span style={{ textTransform: "none", letterSpacing: 0, marginLeft: 8, color: "var(--accent)" }}>✦ suggested by AI from your data — ✎ Edit to ask for something else</span>}
+                    </div>
                     <div style={{ fontSize: 13, color: dataset.request ? "var(--text)" : "var(--text-muted)", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>
                       {dataset.request || "None — the AI chose what to show."}
                     </div>
@@ -369,7 +375,7 @@ export default function App() {
                       style={{ ...btn, color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}>
                       ↓ Power BI
                     </button>
-                    <button onClick={() => runGenerate(dataset, { request: dataset.request || "", answers: dataset.answers || [], allowQuestions: false })} style={btn}>
+                    <button onClick={() => runGenerate(dataset, { request: dataset.request || "", answers: dataset.answers || [], allowQuestions: false, auto: dataset.requestAuto })} style={btn}>
                       ↻ Regenerate
                     </button>
                   </div>

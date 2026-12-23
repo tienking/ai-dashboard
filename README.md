@@ -26,7 +26,9 @@ never leaves your device.
    subsidiary"*. If it can be read several ways ("last 5 months" of the data, or up to
    today?), the AI first asks 1–3 questions **with ready answers to click** (A / B / C, no
    typing), in the request's language; "Skip" lets the AI decide. The request and answers
-   are shown above the dashboard; ✎ Edit → Rebuild changes them.
+   are shown above the dashboard; ✎ Edit → Rebuild changes them. **Left empty**, the AI sets
+   a request from the data (one sentence, in the dashboard language), builds around it and
+   shows it marked "✦ suggested by AI from your data"; ↻ Regenerate keeps it, ✎ Edit replaces it.
 4. **Dashboard language** (dropdown: English / Vietnamese, the last pick is remembered) —
    the language of the dashboard title and chart titles, whatever the request's language.
    The data is never translated: axes, values, table headers and filters show it as it is
@@ -133,7 +135,7 @@ npm run dev                              # proxies /api/ to http://127.0.0.1:800
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/ai-dashboard/health` | Health check → `{status, service}` |
-| POST | `/api/ai-dashboard/generate` | tables (schema+stats+sample) + links + request/answers → `{spec}` or `{questions}` |
+| POST | `/api/ai-dashboard/generate` | tables (schema+stats+sample) + links + request/answers → `{spec}` (+ `request` the AI set when none was given) or `{questions}` |
 | POST | `/api/ai-dashboard/chat` | Q&A about the data; may return an updated spec |
 | POST | `/api/ai-dashboard/titles` | titles + language → the same titles in that language |
 

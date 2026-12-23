@@ -195,13 +195,20 @@ async def generate(req: GenerateRequest, request: Request):
     focus = (
         "Build the dashboard around the user's request: its charts, KPIs and filters must answer it first "
         "(use dashboard filters for a period or a subset it names), then add related views. "
-        if has_request else ""
+        if has_request else
+        # No request: the AI sets one from the data, then builds the dashboard around it.
+        "The user gave no request: first decide what the most useful dashboard for this data is, and write "
+        f"it as ONE request sentence in {_language(req.language)}, as if the user had asked for it (what to "
+        "show and how to break it down, e.g. \"Monthly revenue by region and the best-selling products\"); "
+        "name columns by their meaning, without refs or brackets. Then build the dashboard around it. "
     )
     prompt = (
         "You are a data analyst. Design an insightful dashboard for the data below. "
         f"{focus}{lang}\n"
         "Return ONLY valid JSON, no other text.\n"
-        + (QUESTION_DOC if ask else 'Return { "spec": <dashboard spec> }. Do not ask questions.\n')
+        + (QUESTION_DOC if ask else
+           'Return { "spec": <dashboard spec> }. Do not ask questions.\n' if has_request else
+           'Return { "request": "<the request sentence>", "spec": <dashboard spec> }. Do not ask questions.\n')
         + f"\n{SPEC_DOC}\n\n=== DATA ===\n{_build_data_context(req.tables, req.relationships, req.request, req.answers)}"
     )
     try:
@@ -227,6 +234,9 @@ async def generate(req: GenerateRequest, request: Request):
     spec = out.get("spec") if isinstance(out, dict) and "spec" in out else out
     if not isinstance(spec, dict) or not spec.get("charts"):
         raise HTTPException(status_code=500, detail="Couldn't generate the dashboard. Please try again.")
+    suggested = out.get("request") if isinstance(out, dict) and not has_request else None
+    if isinstance(suggested, str) and suggested.strip():
+        return {"spec": spec, "request": suggested.strip()[:300]}
     return {"spec": spec}
 
 @router.post("/api/ai-dashboard/chat")

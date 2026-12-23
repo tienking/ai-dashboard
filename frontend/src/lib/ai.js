@@ -43,8 +43,16 @@ export function chatAboutData(model, message, currentSpec, history, request = ""
   return post("chat", { ...summary(model), message, current_spec: currentSpec, history, request, language }); // { reply, spec }
 }
 
-/** The spec with its dashboard and chart titles in another language; same charts. Sends titles only. */
-export async function retitle(spec, language) {
-  const out = await post("titles", { language, title: spec.title || "", charts: spec.charts.map((c) => c.title || "") });
-  return { ...spec, title: out.title, charts: spec.charts.map((c, i) => ({ ...c, title: out.charts[i] })) };
+/**
+ * The spec with its dashboard and chart titles in another language; same charts. Sends titles only
+ * (and the AI-suggested request, if any, which follows the dashboard language too).
+ * → { spec, request }
+ */
+export async function retitle(spec, language, request = "") {
+  const charts = spec.charts.map((c) => c.title || "");
+  const out = await post("titles", { language, title: spec.title || "", charts: request ? [...charts, request] : charts });
+  return {
+    spec: { ...spec, title: out.title, charts: spec.charts.map((c, i) => ({ ...c, title: out.charts[i] })) },
+    request: request ? out.charts[charts.length] : "",
+  };
 }
