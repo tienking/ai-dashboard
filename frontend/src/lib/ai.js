@@ -1,32 +1,44 @@
-// Thin client for the AI backend. Only sends schema + stats + a small sample —
-// never the full dataset.
+// Thin client for the AI backend. Only sends each table's schema + stats + a few sample rows and
+// the relationships between tables — never the full data.
 
-function payload(dataset, extra = {}) {
-  return JSON.stringify({
-    columns: dataset.columns,
-    stats: dataset.stats,
-    sample: dataset.rows.slice(0, 30),
-    row_count: dataset.rowCount,
-    ...extra,
-  });
+const SAMPLE = 30;
+
+function summary(model) {
+  return {
+    tables: model.tables.map((t) => ({
+      name: t.name,
+      columns: t.columns,
+      stats: t.stats,
+      sample: t.rows.slice(0, SAMPLE),
+      row_count: t.rowCount,
+      sources: t.sources || [],
+    })),
+    relationships: model.relationships || [],
+  };
 }
 
-export async function generateDashboard(dataset) {
-  const res = await fetch("/api/ai-dashboard/generate", {
+async function post(path, body) {
+  const res = await fetch(`/api/ai-dashboard/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: payload(dataset),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error("Couldn't generate the dashboard.");
-  return res.json(); // dashboard spec
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json()).detail; } catch { /* not JSON */ }
+    throw new Error(typeof detail === "string" && detail ? detail : "The AI request failed.");
+  }
+  return res.json();
 }
 
-export async function chatAboutData(dataset, message, currentSpec, history) {
-  const res = await fetch("/api/ai-dashboard/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload(dataset, { message, current_spec: currentSpec, history }),
-  });
-  if (!res.ok) throw new Error("Chat request failed.");
-  return res.json(); // { reply, spec }
+/**
+ * → { spec } or { questions: [{ id, question, options }] } (only when allowQuestions and the
+ * request needs clarifying). answers: [{ question, answer }].
+ */
+export function generateDashboard(model, { request = "", answers = [], allowQuestions = true } = {}) {
+  return post("generate", { ...summary(model), request, answers, allow_questions: allowQuestions });
+}
+
+export function chatAboutData(model, message, currentSpec, history, request = "") {
+  return post("chat", { ...summary(model), message, current_spec: currentSpec, history, request }); // { reply, spec }
 }

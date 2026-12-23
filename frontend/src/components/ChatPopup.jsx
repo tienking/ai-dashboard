@@ -28,7 +28,7 @@ function Bubble({ msg }) {
   );
 }
 
-export default function ChatPopup({ dataset, spec, onSpecUpdate }) {
+export default function ChatPopup({ model, request, spec, onSpecUpdate }) {
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState([WELCOME]);
   const [input, setInput] = useState("");
@@ -45,7 +45,7 @@ export default function ChatPopup({ dataset, spec, onSpecUpdate }) {
     setMessages(prev => [...prev, { role: "user", content: text }]);
     setLoading(true);
     try {
-      const { reply, spec: newSpec } = await chatAboutData(dataset, text, spec, history);
+      const { reply, spec: newSpec } = await chatAboutData(model, text, spec, history, request);
       setMessages(prev => [...prev, { role: "assistant", content: reply || "—" }]);
       if (newSpec?.charts?.length) onSpecUpdate(newSpec);
     } catch {

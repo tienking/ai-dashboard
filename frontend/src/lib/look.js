@@ -39,10 +39,18 @@ const AGG = {
 };
 export const COUNT_FN = 5; // CountNonNull
 
+// "Table[Column]" → { table, column }; a plain "Column" → { table: null, column }.
+export function parseRef(ref) {
+  const s = String(ref ?? "").trim();
+  const m = /^(.+?)\[(.+)\]$/s.exec(s);
+  return m ? { table: m[1].trim(), column: m[2] } : { table: null, column: s };
+}
+
+// column: the y reference as written in the spec (model.js resolves it to { table, column }).
 export function valueOf(chart) {
   const agg = chart.agg || "sum";
   if (!chart.y || agg === "count" || !AGG[agg]) return { agg: "count", column: null, fn: COUNT_FN, label: "Count of rows" };
-  return { agg, column: chart.y, fn: AGG[agg].fn, label: AGG[agg].label(chart.y) };
+  return { agg, column: chart.y, fn: AGG[agg].fn, label: AGG[agg].label(parseRef(chart.y).column) };
 }
 
 // ── Cleaning: the same cell → value rules for the web aggregation and the exported data ──

@@ -3,8 +3,8 @@ import {
   PieChart, Pie, Cell, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid,
   Tooltip, Legend, Treemap,
 } from "recharts";
-import { computeChart, typesOf } from "../lib/aggregate";
-import { COLORS, PALETTE, FONT, LAYOUT, valueOf, chartType } from "../lib/look";
+import { computeChart } from "../lib/aggregate";
+import { COLORS, PALETTE, FONT, LAYOUT, valueOf, chartType, parseRef } from "../lib/look";
 
 // Draws the dashboard the way the Power BI export lays it out (lib/pbip.js): the same chart
 // types, numbers, labels, colours, font and grid. Only Power BI's own touches differ
@@ -146,8 +146,8 @@ function ChartBody({ chart }) {
       <ResponsiveContainer width="100%" height="100%">
         <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={COLORS.grid} />
-          <XAxis type="number" dataKey="x" name={`Sum of ${chart.x}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: COLORS.grid }} />
-          <YAxis type="number" dataKey="y" name={`Sum of ${chart.y}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={44} />
+          <XAxis type="number" dataKey="x" name={`Sum of ${parseRef(chart.x).column}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: COLORS.grid }} />
+          <YAxis type="number" dataKey="y" name={`Sum of ${parseRef(chart.y).column}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={44} />
           <Tooltip {...tooltipStyle} cursor={{ stroke: COLORS.grid }} formatter={(v) => fmt(v)} />
           <Scatter data={data} fill={ACCENT} fillOpacity={0.6} />
         </ScatterChart>
@@ -162,7 +162,7 @@ function ChartBody({ chart }) {
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, tableLayout: "fixed" }}>
           <thead>
             <tr style={{ borderBottom: `1px solid ${COLORS.border}` }}>
-              <th style={{ ...cell, textAlign: "left", color: COLORS.text, fontWeight: 600 }}>{chart.x}</th>
+              <th style={{ ...cell, textAlign: "left", color: COLORS.text, fontWeight: 600 }}>{parseRef(chart.x).column}</th>
               <th style={{ ...cell, textAlign: "right", color: COLORS.text, fontWeight: 600 }}>{label}</th>
             </tr>
           </thead>
@@ -182,12 +182,20 @@ function ChartBody({ chart }) {
   return null;
 }
 
-export default function Charts({ spec, rows, columns }) {
+// "Orders[Order Date]: 2025-08-01 → 2025-12-31", "Companies[Name]: A, B"
+export function filterText(f) {
+  const col = parseRef(f.column).column;
+  if (Array.isArray(f.in)) return `${col}: ${f.in.slice(0, 4).join(", ")}${f.in.length > 4 ? ` +${f.in.length - 4}` : ""}`;
+  if (f.from != null && f.from !== "" && f.to != null && f.to !== "") return `${col}: ${f.from} → ${f.to}`;
+  if (f.from != null && f.from !== "") return `${col} ≥ ${f.from}`;
+  return `${col} ≤ ${f.to}`;
+}
+
+export default function Charts({ spec, model }) {
   if (!spec?.charts?.length) return null;
 
   // Compute aggregated data for each chart once.
-  const types = typesOf(columns);
-  const charts = spec.charts.map((c) => ({ ...c, type: chartType(c.type), _computed: computeChart(c, rows, types) }));
+  const charts = spec.charts.map((c) => ({ ...c, type: chartType(c.type), _computed: computeChart(c, model, spec.filters) }));
   const kpis = charts.filter((c) => c.type === "kpi");
   const rest = charts.filter((c) => c.type !== "kpi");
 
@@ -197,7 +205,17 @@ export default function Charts({ spec, rows, columns }) {
 
   return (
     <div style={{ fontFamily: FONT }}>
-      {spec.title && <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16 }}>{spec.title}</h2>}
+      {spec.title && <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: spec.filters?.length ? 8 : 16 }}>{spec.title}</h2>}
+      {spec.filters?.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 14 }}>
+          {spec.filters.map((f, i) => (
+            <span key={i} title="Filter on the whole dashboard (a page filter in Power BI)"
+              style={{ fontSize: 12, padding: "3px 10px", borderRadius: 999, border: `1px solid ${COLORS.border}`, background: COLORS.card, color: COLORS.muted }}>
+              ⏷ {filterText(f)}
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* KPIs — one full-width row, columns split evenly by count */}
       {kpis.length > 0 && (
@@ -215,7 +233,9 @@ export default function Charts({ spec, rows, columns }) {
       <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap }}>
         {rest.map((chart, i) => (
           <div key={i} style={{ ...card, height: chartHeight }}>
-            <div style={title}>{chart.title}</div>
+            <div style={title} title={chart.filters?.length ? `Filters: ${chart.filters.map(filterText).join("; ")}` : undefined}>
+              {chart.title}{chart.filters?.length ? <span style={{ color: COLORS.muted, fontWeight: 400 }}> ⏷</span> : null}
+            </div>
             <div style={{ flex: 1, minHeight: 0 }}><ChartBody chart={chart} /></div>
           </div>
         ))}

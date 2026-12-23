@@ -1,14 +1,14 @@
 import { useState } from "react";
 import { buildPbip } from "../lib/pbip";
 
-// "Download for Power BI": the user picks how the data travels (inside the project, or as a
-// separate data.csv), then gets a zipped Power BI project of the dashboard on the page.
+// "Download for Power BI": the user picks how the data travels (inside the project, or as
+// separate CSV files), then gets a zipped Power BI project of the dashboard on the page.
 
 const BIG_ROWS = 50000; // above this, embedding makes a heavy project: suggest the CSV option
 
 const MODES = [
   { id: "embed", title: "Data inside the project", text: "One folder, opens with the data in it. Best for small and medium files." },
-  { id: "csv", title: "Separate data.csv", text: "Lighter project. On first open, point the DataFile parameter to data.csv (steps in README.txt)." },
+  { id: "csv", title: "Separate CSV files", text: "Lighter project: one CSV per table in a data folder. On first open, point the DataFolder parameter to it (steps in README.txt)." },
 ];
 
 export default function ExportPbip({ dataset, spec, onClose }) {

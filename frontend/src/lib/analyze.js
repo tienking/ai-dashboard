@@ -57,7 +57,10 @@ function dateStats(values) {
 
 export function analyzeColumns(rows) {
   if (!rows?.length) return { columns: [], stats: {} };
-  const colNames = Object.keys(rows[0]);
+  // every column seen in any row (JSON records don't all have the same keys)
+  const seen = new Set();
+  for (const r of rows) for (const k of Object.keys(r)) seen.add(k);
+  const colNames = [...seen];
   const columns = [];
   const stats = {};
 

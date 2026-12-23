@@ -1,11 +1,12 @@
-// Turns a chart spec + the full in-memory dataset into a small array of points
-// ready for charting. All heavy work stays client-side; charts only ever receive
-// aggregated data (≤ a few hundred points), never the raw rows.
+// Turns a chart spec + the data model into a small array of points ready for charting.
+// All heavy work stays client-side; charts only ever receive aggregated data.
 //
 // The rules match what the Power BI export asks Power BI to compute (lib/pbip.js), so the
-// numbers agree: rows with an empty category are left out, "count" counts rows, top-N keeps
-// the largest groups, dates group by day, histogram bins are labelled by their start.
-import { toNum, dayKey, catKey, bins, valueOf, chartType } from "./look";
+// numbers agree: each chart aggregates its fact table (model.js), x is looked up through the
+// links, dashboard + chart filters apply, rows with an empty category are left out, "count"
+// counts rows, top-N keeps the largest groups, dates group by day, histogram bins are labelled
+// by their start.
+import { toNum, dayKey, catKey, bins } from "./look";
 
 function aggregate(values, agg) {
   if (agg === "count") return values.length;
@@ -19,34 +20,25 @@ function aggregate(values, agg) {
   }
 }
 
-function group(rows, keyOf, chart) {
-  const v = valueOf(chart);
+// Date columns group by day ("YYYY-MM-DD", also the date format in Power BI), others by text.
+const keyFor = (type) => (type === "date" ? dayKey : catKey);
+
+function group(rows, getX, type, value) {
+  const key = keyFor(type);
   const groups = new Map();
   for (const r of rows) {
-    const key = keyOf(r[chart.x]);
-    if (key === null) continue;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(v.column ? r[v.column] : 1);
+    const k = key(getX(r));
+    if (k === null || k === undefined) continue;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(value.column ? r[value.column.column] : 1);
   }
-  return [...groups.entries()].map(([name, vals]) => ({ name, value: aggregate(vals, v.agg) }));
+  return [...groups.entries()].map(([name, vals]) => ({ name, value: aggregate(vals, value.agg) }));
 }
 
-// Date columns group by day ("YYYY-MM-DD", also the date format in Power BI), others by text.
-const keyFor = (types, col) => (types[col] === "date" ? dayKey : catKey);
-
-function groupBy(rows, chart, limit, types) {
-  const data = group(rows, keyFor(types, chart.x), chart).sort((a, b) => b.value - a.value);
-  return limit && data.length > limit ? data.slice(0, limit) : data;
-}
-
-// Line/area: like groupBy, but in axis order and without a top-N cut.
-function timeSeries(rows, chart, types) {
-  return group(rows, keyFor(types, chart.x), chart).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-}
-
-// Counts per bin; empty bins are not shown (Power BI has no row for them either).
-function histogram(rows, col, count) {
-  const b = bins(rows.map((r) => r[col]), count);
+// Counts per bin; empty bins are not shown (Power BI has no row for them either). The bin edges
+// come from the whole table (a calculated column in Power BI), the counts from the filtered rows.
+function histogram(allRows, rows, col, count) {
+  const b = bins(allRows.map((r) => r[col]), count);
   if (!b) return [];
   const counts = new Map();
   for (const r of rows) {
@@ -55,7 +47,7 @@ function histogram(rows, col, count) {
     const s = b.startOf(n);
     counts.set(s, (counts.get(s) || 0) + 1);
   }
-  return [...counts.entries()].sort((a, b2) => a[0] - b2[0]).map(([s, c]) => ({ name: String(s), value: c }));
+  return [...counts.entries()].sort((a, c) => a[0] - c[0]).map(([s, c]) => ({ name: String(s), value: c }));
 }
 
 function scatter(rows, x, y, cap = 500) {
@@ -69,32 +61,39 @@ function scatter(rows, x, y, cap = 500) {
   return pts.filter((_, i) => i % step === 0);
 }
 
-// Column name → type ("number" | "date" | "category" | "text"), from the dataset's columns.
-export const typesOf = (columns) => Object.fromEntries((columns || []).map((c) => [c.name, c.type]));
-
-// Returns { kind, data, value? } describing what to render.
-export function computeChart(chart, rows, types = {}) {
+/**
+ * m: makeModel(...); dashFilters: spec.filters. Returns { kind, data, value? } to render,
+ * or { kind: "empty" } when the chart can't be computed.
+ */
+export function computeChart(chart, m, dashFilters = []) {
+  const rc = m.resolveChart(chart);
+  if (!rc) return { kind: "empty", data: [] };
+  const fact = m.table(rc.F);
+  const keep = m.predicate(rc.F, [...(dashFilters || []), ...(chart.filters || [])]);
+  const rows = keep ? fact.rows.filter(keep) : fact.rows;
   const limit = chart.limit || 12;
-  const type = chartType(chart.type);
-  switch (type) {
-    case "kpi": {
-      const v = valueOf(chart);
-      return { kind: "kpi", value: aggregate(rows.map((r) => (v.column ? r[v.column] : 1)), v.agg) };
-    }
+
+  switch (rc.type) {
+    case "kpi":
+      return { kind: "kpi", value: aggregate(rows.map((r) => (rc.value.column ? r[rc.value.column.column] : 1)), rc.value.agg) };
     case "bar":
     case "hbar":
     case "pie":
     case "donut":
     case "treemap":
-    case "table":
-      return { kind: type, data: groupBy(rows, chart, limit, types) };
+    case "table": {
+      const data = group(rows, m.getter(rc.F, rc.x), m.typeOf(rc.x), rc.value).sort((a, b) => b.value - a.value);
+      return { kind: rc.type, data: data.length > limit ? data.slice(0, limit) : data };
+    }
     case "line":
-    case "area":
-      return { kind: type, data: timeSeries(rows, chart, types) };
+    case "area": {
+      const data = group(rows, m.getter(rc.F, rc.x), m.typeOf(rc.x), rc.value);
+      return { kind: rc.type, data: data.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+    }
     case "histogram":
-      return { kind: "histogram", data: histogram(rows, chart.x, chart.bins || 20) };
+      return { kind: "histogram", data: histogram(fact.rows, rows, rc.x.column, chart.bins || 20) };
     case "scatter":
-      return { kind: "scatter", data: scatter(rows, chart.x, chart.y) };
+      return { kind: "scatter", data: scatter(rows, rc.x.column, rc.value.column.column) };
     default:
       return { kind: "empty", data: [] };
   }

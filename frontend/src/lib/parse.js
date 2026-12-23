@@ -1,12 +1,12 @@
 import ParseWorker from "./parse.worker.js?worker";
 
-// Spawns the parse worker and resolves with { rows, columns, stats, rowCount }.
+// Parses one file in a worker; resolves with [{ name, rows }] (one part per file / Excel sheet).
 export function parseFile(file) {
   return new Promise((resolve, reject) => {
     const worker = new ParseWorker();
     worker.onmessage = (e) => {
       worker.terminate();
-      if (e.data.ok) resolve(e.data);
+      if (e.data.ok) resolve(e.data.parts);
       else reject(new Error(e.data.error));
     };
     worker.onerror = (err) => { worker.terminate(); reject(err); };

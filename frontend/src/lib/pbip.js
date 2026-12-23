@@ -1,16 +1,18 @@
-// Builds a Power BI Project (PBIP: PBIR report + TMDL semantic model) from the dashboard spec,
-// zipped in the browser. Nothing is sent anywhere.
+// Builds a Power BI Project (PBIP: PBIR report + TMDL semantic model) from the dashboard spec and
+// its data model (tables + relationships), zipped in the browser. Nothing is sent anywhere.
 //
 // Each web chart becomes the matching Power BI visual, fed by the same rules as lib/aggregate.js
-// (see lib/look.js): aggregation of a column (Sum/Average/Min/Max; "count" = count of the hidden
-// Row column), blank categories filtered out, top-N by the value, dates as yyyy-mm-dd, histogram
-// bins as a calculated column. The theme file carries the page's colours and font.
+// (see lib/look.js and lib/model.js): an aggregation of a column of the chart's fact table
+// (Sum/Average/Min/Max; "count" = count of that table's hidden Row column), x looked up through
+// the relationships, dashboard filters as page filters, chart filters as visual filters, blank
+// categories filtered out, top N by the value, dates as yyyy-mm-dd, histogram bins as a
+// calculated column. The theme file carries the page's colours and font.
 //
 // Format references: Microsoft json-schemas (fabric/item/report/definition, pbip, semanticModel)
 // and Power BI Desktop's own PBIP output. Schema versions below are ones Desktop accepts.
 import { zipSync, strToU8, deflateSync } from "fflate";
-import { COLORS, PALETTE, LAYOUT, valueOf, chartType, toNum, dayKey, catKey, bins } from "./look";
-import { typesOf } from "./aggregate";
+import { COLORS, PALETTE, LAYOUT, toNum, dayKey, catKey, bins } from "./look";
+import { makeModel } from "./model";
 
 const S = "https://developer.microsoft.com/json-schemas/fabric";
 const SCHEMA = {
@@ -24,7 +26,6 @@ const SCHEMA = {
   page: `${S}/item/report/definition/page/2.1.0/schema.json`,
   visual: `${S}/item/report/definition/visualContainer/2.7.0/schema.json`,
 };
-const TABLE = "Data";
 const THEME_FILE = "AIDashboardTheme.json";
 const NL = "\r\n"; // Power BI Desktop writes TMDL with CRLF
 
@@ -34,7 +35,7 @@ const json = (o) => JSON.stringify(o, null, 2);
 const lit = (v) => ({ expr: { Literal: { Value: v } } });        // formatting property value
 const str = (s) => lit(`'${String(s).replace(/'/g, "''")}'`);    // text literal
 const tmdlName = (n) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) ? n : `'${n.replace(/'/g, "''")}'`);
-const daxCol = (n) => `'${TABLE}'[${n.replace(/]/g, "]]")}]`;
+const daxCol = (t, n) => `'${t.replace(/'/g, "''")}'[${n.replace(/]/g, "]]")}]`;
 const mText = (s) => `"${String(s).replace(/"/g, '""')}"`;
 const num = (n) => (Number.isInteger(n) ? String(n) : String(Number(n.toPrecision(15))));
 const FN_NAME = { 0: "Sum", 1: "Avg", 3: "Min", 4: "Max", 5: "CountNonNull" };
@@ -45,11 +46,15 @@ function base64(bytes) {
   return btoa(out);
 }
 
-// A file/folder-safe project name from the dataset's file name.
-export function projectName(fileName) {
-  const base = String(fileName || "Dashboard").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9 _-]+/g, " ").trim().replace(/\s+/g, " ");
+// A file/folder-safe project name: accents dropped ("Báo cáo" → "Bao cao"), other symbols → spaces.
+export function projectName(name) {
+  const base = String(name || "Dashboard").replace(/\.(csv|tsv|txt|xlsx|xlsm|xls|json|jsonl|ndjson)\b/gi, "")
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/Đ/g, "D")
+    .replace(/[^A-Za-z0-9 _-]+/g, " ").trim().replace(/\s+/g, " ");
   return (base || "Dashboard").slice(0, 60);
 }
+// A file name for a table (its own name minus characters Windows refuses).
+const fileOf = (t) => t.replace(/[\\/:*?"<>|]/g, "_");
 
 // ── data: the same cleaning as the web (numbers, yyyy-mm-dd dates, text; empty = null) ──
 function cleanRows(rows, columns) {
@@ -60,69 +65,79 @@ function cleanRows(rows, columns) {
 const M_TYPE = { number: "type number", date: "type date" };
 const DATA_TYPE = { number: "double", date: "dateTime" };
 
-// ── report pieces ──
-function fieldRefs(rowCol) {
-  const col = (name) => ({ Column: { Expression: { SourceRef: { Entity: TABLE } }, Property: name } });
-  const agg = (v) => {
-    const column = v.column || rowCol;
-    return { Aggregation: { Expression: { Column: col(column).Column }, Function: v.fn } };
-  };
-  const colProj = (name, active) => ({ field: col(name), queryRef: `${TABLE}.${name}`, nativeQueryRef: name, ...(active ? { active: true } : {}) });
-  const aggProj = (v, label = v.label) => ({
-    field: agg(v),
-    queryRef: `${FN_NAME[v.fn]}(${TABLE}.${v.column || rowCol})`,
-    nativeQueryRef: label,
-    displayName: label,
-  });
-  return { col, agg, colProj, aggProj };
+// ── report query pieces ──
+const col = (ref) => ({ Column: { Expression: { SourceRef: { Entity: ref.table } }, Property: ref.column } });
+const colProj = (ref, active) => ({ field: col(ref), queryRef: `${ref.table}.${ref.column}`, nativeQueryRef: ref.column, ...(active ? { active: true } : {}) });
+
+// A filter's From list: one alias per table used.
+function aliases(tables) {
+  const names = [...new Set(tables)];
+  const alias = new Map(names.map((t, i) => [t, `t${i}`]));
+  return { From: names.map((t) => ({ Name: alias.get(t), Entity: t, Type: 0 })), src: (ref) => ({ Column: { Expression: { SourceRef: { Source: alias.get(ref.table) } }, Property: ref.column } }) };
 }
 
+const literal = (v, type) => {
+  if (type === "date") return { Literal: { Value: `datetime'${v}T00:00:00'` } };
+  if (type === "number") return { Literal: { Value: `${num(v)}D` } };
+  return { Literal: { Value: `'${String(v).replace(/'/g, "''")}'` } };
+};
+
 // Leaves out rows whose category is blank (the web skips them too).
-function notBlankFilter(x, col) {
+function notBlankFilter(ref) {
+  const a = aliases([ref.table]);
   return {
-    name: `Filter${hex20()}`,
-    field: col(x),
-    type: "Categorical",
-    filter: {
-      Version: 2,
-      From: [{ Name: "d", Entity: TABLE, Type: 0 }],
-      Where: [{ Condition: { Not: { Expression: { In: {
-        Expressions: [{ Column: { Expression: { SourceRef: { Source: "d" } }, Property: x } }],
-        Values: [[{ Literal: { Value: "null" } }]],
-      } } } } }],
-    },
+    name: `Filter${hex20()}`, field: col(ref), type: "Categorical",
+    filter: { Version: 2, From: a.From, Where: [{ Condition: { Not: { Expression: { In: { Expressions: [a.src(ref)], Values: [[{ Literal: { Value: "null" } }]] } } } } }] },
     howCreated: "User",
   };
 }
 
 // Keeps the top N categories by the chart's value (Power BI's Top N visual filter).
-function topNFilter(x, v, rowCol, n, col) {
-  const dCol = (name) => ({ Column: { Expression: { SourceRef: { Source: "d" } }, Property: name } });
+function topNFilter(x, valueRef, fn, n) {
+  const inner = aliases([x.table, valueRef.table]);
+  const outer = aliases([x.table]);
   return {
-    name: `Filter${hex20()}`,
-    field: col(x),
-    type: "TopN",
+    name: `Filter${hex20()}`, field: col(x), type: "TopN",
     filter: {
       Version: 2,
       From: [
         {
           Name: "subquery",
           Expression: { Subquery: { Query: {
-            Version: 2,
-            From: [{ Name: "d", Entity: TABLE, Type: 0 }],
-            Select: [{ ...dCol(x), Name: "field" }],
-            OrderBy: [{ Direction: 2, Expression: { Aggregation: { Expression: dCol(v.column || rowCol), Function: v.fn } } }],
+            Version: 2, From: inner.From,
+            Select: [{ ...inner.src(x), Name: "field" }],
+            OrderBy: [{ Direction: 2, Expression: { Aggregation: { Expression: inner.src(valueRef), Function: fn } } }],
             Top: n,
           } } },
           Type: 2,
         },
-        { Name: "d", Entity: TABLE, Type: 0 },
+        ...outer.From,
       ],
-      Where: [{ Condition: { In: {
-        Expressions: [{ Column: { Expression: { SourceRef: { Source: "d" } }, Property: x } }],
-        Table: { SourceRef: { Source: "subquery" } },
-      } } }],
+      Where: [{ Condition: { In: { Expressions: [outer.src(x)], Table: { SourceRef: { Source: "subquery" } } } } }],
     },
+    howCreated: "User",
+  };
+}
+
+// A spec filter (already resolved by model.normFilter) → a Power BI filter.
+function specFilter(nf) {
+  const a = aliases([nf.ref.table]);
+  const c = a.src(nf.ref);
+  if (nf.in) {
+    return {
+      name: `Filter${hex20()}`, field: col(nf.ref), type: "Categorical",
+      filter: { Version: 2, From: a.From, Where: [{ Condition: { In: { Expressions: [c], Values: nf.in.map((v) => [literal(v, nf.type)]) } } }] },
+      howCreated: "User",
+    };
+  }
+  const cmp = (kind, v) => ({ Comparison: { ComparisonKind: kind, Left: c, Right: literal(v, nf.type) } });
+  const parts = [];
+  if (nf.from !== null) parts.push(cmp(2, nf.from)); // >=
+  if (nf.to !== null) parts.push(cmp(4, nf.to));     // <=
+  const condition = parts.length === 2 ? { And: { Left: parts[0], Right: parts[1] } } : parts[0];
+  return {
+    name: `Filter${hex20()}`, field: col(nf.ref), type: "Advanced",
+    filter: { Version: 2, From: a.From, Where: [{ Condition: condition }] },
     howCreated: "User",
   };
 }
@@ -134,34 +149,37 @@ const VISUAL_TYPE = {
 };
 
 function visualFor(chart, ctx, position) {
-  const type = chartType(chart.type);
-  const { col, agg, colProj, aggProj } = fieldRefs(ctx.rowCol);
-  const v = valueOf(chart);
-  const x = chart.x;
+  const rc = ctx.m.resolveChart(chart);
+  if (!rc) return null;
+  const { type, F, x } = rc;
+  const rowRef = { table: F, column: ctx.rowCol[F] };
+  const valueRef = rc.value.column || rowRef;
+  const agg = (ref, fn) => ({ Aggregation: { Expression: col(ref), Function: fn } });
+  const aggProj = (ref, fn, label) => ({ field: agg(ref, fn), queryRef: `${FN_NAME[fn]}(${ref.table}.${ref.column})`, nativeQueryRef: label, displayName: label });
+  const valueProj = aggProj(valueRef, rc.value.fn, rc.value.label);
+
   const queryState = {};
   let sortDefinition;
   const filters = [];
   const objects = {};
-
   const sortBy = (field, direction) => { sortDefinition = { sort: [{ field, direction }], isDefaultSort: false }; };
-  // Grouped charts: blank categories out, and the top N groups when there are more.
+  // Grouped charts: blank categories out, the top N groups, largest first.
   const grouped = () => {
-    filters.push(notBlankFilter(x, col));
-    const limit = chart.limit || 12;
-    if ((ctx.distinct[x] || 0) > limit) filters.push(topNFilter(x, v, ctx.rowCol, limit, col));
-    sortBy(agg(v), "Descending");
+    filters.push(notBlankFilter(x));
+    filters.push(topNFilter(x, valueRef, rc.value.fn, chart.limit || 12));
+    sortBy(agg(valueRef, rc.value.fn), "Descending");
   };
 
   switch (type) {
     case "kpi":
-      queryState.Data = { projections: [aggProj(v)] };
+      queryState.Data = { projections: [valueProj] };
       break;
     case "bar":
     case "hbar":
     case "pie":
     case "donut":
       queryState.Category = { projections: [colProj(x, true)] };
-      queryState.Y = { projections: [aggProj(v)] };
+      queryState.Y = { projections: [valueProj] };
       grouped();
       if (type === "pie" || type === "donut") {
         objects.legend = [{ properties: { show: lit("true"), position: str("Top") } }];
@@ -170,55 +188,51 @@ function visualFor(chart, ctx, position) {
       break;
     case "treemap":
       queryState.Group = { projections: [colProj(x, true)] };
-      queryState.Values = { projections: [aggProj(v)] };
+      queryState.Values = { projections: [valueProj] };
       grouped();
       break;
     case "table":
-      queryState.Values = { projections: [colProj(x), aggProj(v)] };
+      queryState.Values = { projections: [colProj(x), valueProj] };
       grouped();
       break;
     case "line":
     case "area":
       queryState.Category = { projections: [colProj(x, true)] };
-      queryState.Y = { projections: [aggProj(v)] };
-      filters.push(notBlankFilter(x, col));
+      queryState.Y = { projections: [valueProj] };
+      filters.push(notBlankFilter(x));
       objects.lineStyles = [{ properties: { strokeWidth: lit("2D"), showMarker: lit("false") } }];
       break;
     case "histogram": {
-      const binCol = ctx.binColumn(chart);
-      const count = valueOf({});
-      queryState.Category = { projections: [colProj(binCol, true)] };
-      queryState.Y = { projections: [aggProj(count)] };
-      filters.push(notBlankFilter(binCol, col));
-      sortBy(col(binCol), "Ascending");
+      const binRef = { table: F, column: ctx.binColumn(chart, rc) };
+      queryState.Category = { projections: [colProj(binRef, true)] };
+      queryState.Y = { projections: [aggProj(rowRef, 5, "Count of rows")] };
+      filters.push(notBlankFilter(binRef));
+      sortBy(col(binRef), "Ascending");
       objects.categoryAxis = [{ properties: { axisType: str("Categorical") } }];
       break;
     }
-    case "scatter": {
+    case "scatter":
       // one point per row: the hidden Row column as Details, X and Y summed per row
-      const sx = { column: chart.x, fn: 0, label: `Sum of ${chart.x}` };
-      const sy = { column: chart.y, fn: 0, label: `Sum of ${chart.y}` };
-      queryState.Category = { projections: [colProj(ctx.rowCol)] };
-      queryState.X = { projections: [aggProj(sx)] };
-      queryState.Y = { projections: [aggProj(sy)] };
+      queryState.Category = { projections: [colProj(rowRef)] };
+      queryState.X = { projections: [aggProj(x, 0, `Sum of ${x.column}`)] };
+      queryState.Y = { projections: [aggProj(rc.value.column, 0, `Sum of ${rc.value.column.column}`)] };
       break;
-    }
     default:
       return null;
   }
+  for (const f of chart.filters || []) { const nf = ctx.m.normFilter(f); if (nf) filters.push(specFilter(nf)); }
 
-  const visual = {
-    visualType: VISUAL_TYPE[type],
-    query: { queryState, ...(sortDefinition ? { sortDefinition } : {}) },
-    ...(Object.keys(objects).length ? { objects } : {}),
-    visualContainerObjects: { title: [{ properties: { show: lit("true"), text: str(chart.title || "") } }] },
-    drillFilterOtherVisuals: true,
-  };
   return {
     $schema: SCHEMA.visual,
     name: hex20(),
     position,
-    visual,
+    visual: {
+      visualType: VISUAL_TYPE[type],
+      query: { queryState, ...(sortDefinition ? { sortDefinition } : {}) },
+      ...(Object.keys(objects).length ? { objects } : {}),
+      visualContainerObjects: { title: [{ properties: { show: lit("true"), text: str(chart.title || "") } }] },
+      drillFilterOtherVisuals: true,
+    },
     ...(filters.length ? { filterConfig: { filters } } : {}),
   };
 }
@@ -288,10 +302,10 @@ function theme() {
 }
 
 // ── semantic model (TMDL) ──
-function tableTmdl(columns, rowCol, binCols, source) {
+function tableTmdl(t, rowCol, binCols, source) {
   const L = [];
-  L.push(`table ${TABLE}`, `\tlineageTag: ${crypto.randomUUID()}`, "");
-  for (const c of columns) {
+  L.push(`table ${tmdlName(t.name)}`, `\tlineageTag: ${crypto.randomUUID()}`, "");
+  for (const c of t.columns) {
     L.push(`\tcolumn ${tmdlName(c.name)}`);
     L.push(`\t\tdataType: ${DATA_TYPE[c.type] || "string"}`);
     if (c.type === "date") L.push("\t\tformatString: yyyy-mm-dd");
@@ -301,21 +315,21 @@ function tableTmdl(columns, rowCol, binCols, source) {
   for (const b of binCols) {
     L.push(`\tcolumn ${tmdlName(b.name)} = ${b.dax}`, "\t\tdataType: double", `\t\tlineageTag: ${crypto.randomUUID()}`, "\t\tsummarizeBy: none", "");
   }
-  L.push(`\tpartition ${TABLE} = m`, "\t\tmode: import", "\t\tsource =");
+  L.push(`\tpartition ${tmdlName(t.name)} = m`, "\t\tmode: import", "\t\tsource =");
   for (const line of source) L.push(`\t\t\t${line}`);
   L.push("");
   return L.join(NL) + NL;
 }
 
-function mQuery(columns, rowCol, mode, payload) {
-  const names = `{${columns.map((c) => mText(c.name)).join(", ")}}`;
-  const types = `{${columns.map((c) => `{${mText(c.name)}, ${M_TYPE[c.type] || "type text"}}`).join(", ")}}`;
+function mQuery(t, rowCol, mode, payload) {
+  const names = `{${t.columns.map((c) => mText(c.name)).join(", ")}}`;
+  const types = `{${t.columns.map((c) => `{${mText(c.name)}, ${M_TYPE[c.type] || "type text"}}`).join(", ")}}`;
   const lines = ["let"];
   if (mode === "embed") {
     lines.push(`\tSource = Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText("${payload}", BinaryEncoding.Base64), Compression.Deflate)), ${names}),`);
     lines.push(`\tTyped = Table.TransformColumnTypes(Source, ${types}, "en-US"),`);
   } else {
-    lines.push(`\tSource = Csv.Document(File.Contents(DataFile), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),`);
+    lines.push(`\tSource = Csv.Document(File.Contents(DataFolder & ${mText(`\\${fileOf(t.name)}.csv`)}), [Delimiter=",", Encoding=65001, QuoteStyle=QuoteStyle.Csv]),`);
     lines.push("\tPromoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),");
     lines.push(`\tNoEmpty = Table.ReplaceValue(Promoted, "", null, Replacer.ReplaceValue, ${names}),`);
     lines.push(`\tTyped = Table.TransformColumnTypes(NoEmpty, ${types}, "en-US"),`);
@@ -335,10 +349,11 @@ function csvOf(columns, data) {
   return out.join("\r\n") + "\r\n";
 }
 
-function readme(name, mode) {
+function readme(name, mode, tables) {
   const steps = [
     `${name} — Power BI project exported from AI Dashboard (tienmai.space/projects/ai-dashboard)`,
     "",
+    `Tables: ${tables.join(", ")}`,
     "Needs Power BI Desktop (Windows), a recent version.",
     "",
     "1. Unzip this folder.",
@@ -346,8 +361,8 @@ function readme(name, mode) {
   if (mode === "csv") {
     steps.push(
       `2. Open ${name}.pbip in Power BI Desktop.`,
-      "3. Home > Transform data > Edit parameters: set DataFile to the full path of data.csv",
-      "   in this folder (for example C:\\Users\\you\\Downloads\\" + name + "\\data.csv), then OK.",
+      "3. Home > Transform data > Edit parameters: set DataFolder to the full path of the data folder",
+      `   in this folder (for example C:\\Users\\you\\Downloads\\${name}\\data), then OK.`,
       "4. Click Apply changes (or Home > Refresh) to load the data.",
     );
   } else {
@@ -358,50 +373,45 @@ function readme(name, mode) {
 }
 
 /**
- * Builds the zipped project. mode: "embed" (data inside the model) or "csv" (data.csv + a
- * DataFile parameter). Returns { blob, fileName, bytes }.
+ * Builds the zipped project. dataset: { name, tables, relationships } (see combine.js);
+ * mode: "embed" (data inside the model) or "csv" (data/<table>.csv + a DataFolder parameter).
+ * Returns { blob, fileName, bytes, payloadBytes }.
  */
 export function buildPbip({ dataset, spec, mode = "embed" }) {
-  const name = projectName(dataset.name);
-  const columns = dataset.columns;
-  const types = typesOf(columns);
-  const data = cleanRows(dataset.rows, columns);
+  const name = projectName(spec?.title || dataset.name);
+  const m = makeModel(dataset);
+  const tables = m.tables;
 
-  const taken = new Set(columns.map((c) => c.name.toLowerCase()));
-  const unique = (base) => { let n = base, i = 2; while (taken.has(n.toLowerCase())) n = `${base} ${i++}`; taken.add(n.toLowerCase()); return n; };
-  const rowCol = unique("Row");
-
-  // distinct non-blank categories per column (for the top-N filter)
-  const distinct = {};
-  const charts = (spec?.charts || []).map((c) => ({ ...c, type: chartType(c.type) }));
-  for (const c of charts) {
-    if (!c.x || distinct[c.x] !== undefined) continue;
-    const key = types[c.x] === "date" ? dayKey : catKey;
-    distinct[c.x] = new Set(dataset.rows.map((r) => key(r[c.x])).filter((k) => k !== null)).size;
-  }
+  // hidden Row index column per table (a name the table doesn't use yet)
+  const taken = new Map(tables.map((t) => [t.name, new Set(t.columns.map((c) => c.name.toLowerCase()))]));
+  const unique = (t, base) => { const set = taken.get(t); let n = base, i = 2; while (set.has(n.toLowerCase())) n = `${base} ${i++}`; set.add(n.toLowerCase()); return n; };
+  const rowCol = Object.fromEntries(tables.map((t) => [t.name, unique(t.name, "Row")]));
 
   // histogram bins as calculated columns: ROUND(min + bin index * width, digits), like the web
-  const binCols = [];
+  const binCols = new Map(tables.map((t) => [t.name, []]));
   const binByKey = new Map();
-  const binColumn = (chart) => {
+  const binColumn = (chart, rc) => {
     const count = chart.bins || 20;
-    const key = `${chart.x}|${count}`;
+    const key = `${rc.F}|${rc.x.column}|${count}`;
     if (binByKey.has(key)) return binByKey.get(key);
-    const b = bins(dataset.rows.map((r) => r[chart.x]), count);
-    const colName = unique(`${chart.x} (bins)`);
+    const b = bins(m.table(rc.F).rows.map((r) => r[rc.x.column]), count);
+    const colName = unique(rc.F, `${rc.x.column} (bins)`);
+    const c = daxCol(rc.F, rc.x.column);
     const dax = b
-      ? `VAR v = ${daxCol(chart.x)} RETURN IF(ISBLANK(v), BLANK(), ROUND(${num(b.min)} + MIN(INT((v - ${num(b.min)}) / ${num(b.width)}), ${b.n - 1}) * ${num(b.width)}, ${b.digits}))`
+      ? `VAR v = ${c} RETURN IF(ISBLANK(v), BLANK(), ROUND(${num(b.min)} + MIN(INT((v - ${num(b.min)}) / ${num(b.width)}), ${b.n - 1}) * ${num(b.width)}, ${b.digits}))`
       : "BLANK()";
-    binCols.push({ name: colName, dax });
+    binCols.get(rc.F).push({ name: colName, dax });
     binByKey.set(key, colName);
     return colName;
   };
 
-  const ctx = { rowCol, distinct, binColumn };
-  const kpis = charts.filter((c) => c.type === "kpi");
-  const rest = charts.filter((c) => c.type !== "kpi");
+  const ctx = { m, rowCol, binColumn };
+  const charts = (spec?.charts || []).filter((c) => m.resolveChart(c));
+  const kpis = charts.filter((c) => m.resolveChart(c).type === "kpi");
+  const rest = charts.filter((c) => m.resolveChart(c).type !== "kpi");
   const { positions, height } = layout(kpis, rest);
   const visuals = [...kpis, ...rest].map((c, i) => visualFor(c, ctx, positions[i])).filter(Boolean);
+  const pageFilters = (spec?.filters || []).map((f) => m.normFilter(f)).filter(Boolean).map(specFilter);
 
   // ── files ──
   const files = {};
@@ -425,11 +435,12 @@ export function buildPbip({ dataset, spec, mode = "embed" }) {
   put(`${R}/definition/pages/pages.json`, json({ $schema: SCHEMA.pages, pageOrder: [pageId], activePageName: pageId }));
   put(`${R}/definition/pages/${pageId}/page.json`, json({
     $schema: SCHEMA.page, name: pageId, displayName: (spec?.title || "Dashboard").slice(0, 100), displayOption: "FitToWidth", height, width: LAYOUT.pageWidth,
+    ...(pageFilters.length ? { filterConfig: { filters: pageFilters } } : {}),
   }));
   for (const vis of visuals) put(`${R}/definition/pages/${pageId}/visuals/${vis.name}/visual.json`, json(vis));
 
   // semantic model
-  const payload = mode === "embed" ? base64(deflateSync(strToU8(JSON.stringify(data)), { level: 9 })) : null;
+  let payloadBytes = 0;
   put(`${M}/definition.pbism`, json({ $schema: SCHEMA.pbism, version: "4.0", settings: {} }));
   put(`${M}/.platform`, json({ $schema: SCHEMA.platform, metadata: { type: "SemanticModel", displayName: name }, config: { version: "2.0", logicalId: crypto.randomUUID() } }));
   put(`${M}/definition/database.tmdl`, ["database", "\tcompatibilityLevel: 1600", "", ""].join(NL));
@@ -438,17 +449,31 @@ export function buildPbip({ dataset, spec, mode = "embed" }) {
     "\tdataAccessOptions", "\t\tlegacyRedirects", "\t\treturnErrorValuesAsNull", "",
     "annotation __PBI_TimeIntelligenceEnabled = 0", "", 'annotation PBI_ProTooling = ["DevMode"]', "", "",
   ].join(NL));
-  put(`${M}/definition/tables/${TABLE}.tmdl`, tableTmdl(columns, rowCol, binCols, mQuery(columns, rowCol, mode, payload)));
+  for (const t of tables) {
+    const data = cleanRows(t.rows, t.columns);
+    let payload = null;
+    if (mode === "embed") {
+      payload = base64(deflateSync(strToU8(JSON.stringify(data)), { level: 9 }));
+      payloadBytes += payload.length;
+    } else {
+      put(`data/${fileOf(t.name)}.csv`, csvOf(t.columns, data));
+    }
+    put(`${M}/definition/tables/${fileOf(t.name)}.tmdl`, tableTmdl(t, rowCol[t.name], binCols.get(t.name), mQuery(t, rowCol[t.name], mode, payload)));
+  }
+  if (m.relationships.length) {
+    const ref = (e) => `${tmdlName(e.table)}.${tmdlName(e.column)}`;
+    const lines = [];
+    for (const r of m.relationships) lines.push(`relationship ${crypto.randomUUID()}`, `\tfromColumn: ${ref(r.from)}`, `\ttoColumn: ${ref(r.to)}`, "");
+    put(`${M}/definition/relationships.tmdl`, lines.join(NL) + NL);
+  }
   if (mode === "csv") {
-    const placeholder = `C:\\Users\\you\\Downloads\\${name}\\data.csv`;
     put(`${M}/definition/expressions.tmdl`, [
-      `expression DataFile = ${mText(placeholder)} meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]`,
+      `expression DataFolder = ${mText(`C:\\Users\\you\\Downloads\\${name}\\data`)} meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]`,
       `\tlineageTag: ${crypto.randomUUID()}`, "", "",
     ].join(NL));
-    put("data.csv", csvOf(columns, data));
   }
-  put("README.txt", readme(name, mode));
+  put("README.txt", readme(name, mode, tables.map((t) => t.name)));
 
   const zipped = zipSync(files, { level: 6 });
-  return { blob: new Blob([zipped], { type: "application/zip" }), fileName: `${name} - Power BI.zip`, bytes: zipped.length, payloadBytes: payload ? payload.length : 0 };
+  return { blob: new Blob([zipped], { type: "application/zip" }), fileName: `${name} - Power BI.zip`, bytes: zipped.length, payloadBytes };
 }

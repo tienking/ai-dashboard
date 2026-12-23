@@ -1,8 +1,9 @@
 # AI Dashboard
 
-Upload an Excel or CSV file and get an AI-generated, interactive dashboard — with a
-chatbot that answers questions about your data and edits the charts on request. Files
-are parsed entirely in the browser, so your data never leaves your device.
+Upload one or more data files (CSV, Excel, JSON…), say what you want to see, and get an
+AI-generated, interactive dashboard — with a chatbot that answers questions about your data
+and edits the charts on request. Files are parsed entirely in the browser, so your data
+never leaves your device.
 
 🔗 **Live:** [tienmai.space/projects/ai-dashboard](https://tienmai.space/projects/ai-dashboard)
 
@@ -10,24 +11,38 @@ are parsed entirely in the browser, so your data never leaves your device.
 
 ## What it does
 
-1. **Upload** an Excel/CSV file — parsed entirely in the browser via a Web Worker
-   (PapaParse / SheetJS), so large files (100k+ rows) don't freeze the UI and the
-   raw data never leaves the device.
-2. **Auto schema + stats** — column types (number/date/category/text) and per-column
-   statistics computed client-side.
-3. **AI dashboard** — schema + stats + a 30-row sample are sent to Gemini, which
-   returns a dashboard spec (which charts, which columns, how to aggregate). The
-   frontend aggregates the full dataset client-side and renders with Recharts.
-4. **Chatbot** (bottom-right) — answers questions about the data and can modify the
+1. **Upload several files at once** — `.csv` `.tsv` `.txt` `.xlsx` `.xlsm` `.xls` `.json`
+   `.jsonl` `.ndjson`, mixed freely. Parsed in the browser via a Web Worker (PapaParse /
+   SheetJS), so large files don't freeze the UI and the raw data never leaves the device.
+   Every non-empty Excel sheet counts as a part; JSON may be an array, an object holding a
+   record array, or JSON Lines (nested objects become `a.b` columns).
+2. **Automatic data model** (`lib/combine.js`) — parts with the same columns are stacked
+   into one table with a `Source file` column (the part of the file name that differs,
+   e.g. `2025-06`); different columns stay separate tables, linked like Power BI
+   relationships (many → one) when a column's values are found in another table's unique
+   key — by name (`customer_id` → `customers[id]`, `Mã KH` → `id`) or, with stricter checks,
+   by values alone. Column types and stats are computed client-side.
+3. **Your request** (optional, any language) — e.g. *"Revenue over the last 5 months per
+   subsidiary"*. If it can be read several ways ("last 5 months" of the data, or up to
+   today?), the AI first asks 1–3 questions **with ready answers to click** (A / B / C, no
+   typing), in the request's language; "Skip" lets the AI decide. The request and answers
+   are shown above the dashboard; ✎ Edit → Rebuild changes them.
+4. **AI dashboard** — per table: schema + stats + a 30-row sample, plus the links, the
+   request and today's date go to Gemini, which returns a dashboard spec (charts, columns,
+   aggregations, filters; titles in the request's language). It may also propose a link the
+   app missed; the app takes it only if the data agrees. The frontend checks the spec
+   against the model (charts that don't fit are left out, with a note), aggregates the full
+   data client-side and renders with Recharts.
+5. **Chatbot** (bottom-right) — answers questions about the data and can modify the
    dashboard on request (AI returns an updated spec applied live).
-5. **Saved dashboards** — datasets + specs persist in IndexedDB (client-side only,
+6. **Saved dashboards** — datasets + specs persist in IndexedDB (client-side only,
    0 bytes on the VPS). Reopen or delete from the start screen.
-6. **Download for Power BI** — the "↓ Power BI" button builds a Power BI Project
+7. **Download for Power BI** — the "↓ Power BI" button builds a Power BI Project
    (`.pbip`, zipped) of the dashboard on the page, in the browser. See
    [Power BI export](#power-bi-export).
 
 > Privacy/cost by design: the VPS stores no uploaded data and the AI only ever
-> receives a compact summary (schema + stats + small sample), never the full rows.
+> receives a compact summary (schema + stats + small sample per table), never the full rows.
 
 ---
 
@@ -37,7 +52,7 @@ are parsed entirely in the browser, so your data never leaves your device.
 |-------|------|
 | Backend | Python / FastAPI · Uvicorn (port **8002**) · google-genai (Gemini `gemini-3.6-flash`) |
 | Frontend | React 19 + Vite (base `/projects/ai-dashboard/`) |
-| Parsing | PapaParse (CSV) + SheetJS/xlsx (Excel) in a Web Worker |
+| Parsing | PapaParse (CSV/TSV) + SheetJS/xlsx (Excel) + JSON/JSON Lines in a Web Worker |
 | Charts | Recharts · client-side aggregation engine |
 | Storage | IndexedDB (`idb`) — datasets + specs, client-side only |
 | Export | Power BI Project (PBIR report + TMDL model), zipped with `fflate` in the browser |
@@ -66,17 +81,20 @@ ai-dashboard/
     │   └── favicon.svg      # 📊 chart icon
     └── src/
         ├── main.jsx
-        ├── App.jsx          # Upload → schema → AI dashboard → preview; saved list
+        ├── App.jsx          # Files + request → model → (questions) → dashboard; saved list
         ├── index.css        # Dark theme CSS vars + fonts
         ├── components/
         │   ├── Charts.jsx       # Recharts renderer (kpi/bar/hbar/line/area/
         │   │                    # pie/donut/treemap/scatter/histogram/table)
         │   ├── ChatPopup.jsx    # Bottom-right chatbot (Q&A + live chart edits)
+        │   ├── Questions.jsx    # The AI's clarifying questions, answers to click
         │   └── ExportPbip.jsx   # "Download for Power BI" dialog
         └── lib/
             ├── parse.js         # Promise wrapper around the parse worker
-            ├── parse.worker.js  # CSV/Excel parsing off the main thread
+            ├── parse.worker.js  # CSV/Excel/JSON parsing off the main thread → parts
             ├── analyze.js       # Column type inference + per-column stats
+            ├── combine.js       # Parts → tables (stacked or separate) + relationships
+            ├── model.js         # Table[Column] refs, links, filters; checks a spec
             ├── look.js          # Shared colours, font, grid, value labels, date/bin rules
             ├── aggregate.js     # Spec → aggregated chart data (client-side)
             ├── pbip.js          # Spec + data → zipped Power BI project
@@ -109,7 +127,7 @@ npm run dev                              # proxies /api/ to http://127.0.0.1:800
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/ai-dashboard/health` | Health check → `{status, service}` |
-| POST | `/api/ai-dashboard/generate` | schema+stats+sample → dashboard spec |
+| POST | `/api/ai-dashboard/generate` | tables (schema+stats+sample) + links + request/answers → `{spec}` or `{questions}` |
 | POST | `/api/ai-dashboard/chat` | Q&A about the data; may return an updated spec |
 
 All routes are namespaced under `/api/ai-dashboard/` so Nginx can route this
@@ -119,12 +137,25 @@ The backend is a thin Gemini proxy — it never receives or stores raw data.
 ### Dashboard spec (shared contract between AI and the renderer)
 
 ```json
-{ "title": "...", "charts": [
+{ "title": "...",
+  "filters": [ { "column": "Sales[Order Date]", "from": "2025-04-01", "to": "2025-08-31" } ],
+  "links":   [ { "from": "Orders[Mã KH]", "to": "Customers[id]" } ],
+  "charts": [
   { "type": "kpi|bar|hbar|line|area|pie|donut|treemap|scatter|histogram|table",
-    "title": "...", "x": "<col>", "y": "<col>", "agg": "sum|avg|count|min|max",
-    "limit": 12, "bins": 20 }
+    "title": "...", "x": "Customers[Region]", "y": "Sales[Amount]",
+    "agg": "sum|avg|count|min|max", "table": "Sales", "limit": 12, "bins": 20,
+    "filters": [ { "column": "Customers[Company]", "in": ["A", "B"] } ] }
 ]}
 ```
+
+- Columns are written `Table[Column]`. A chart's values come from y's table (or `table` when
+  counting); x may be in that table or in one it reaches through many → one links.
+- `filters` at the top apply to the whole dashboard (shown as chips under the title);
+  a chart's own `filters` apply to it alone (⏷ next to its title). A filter is a range
+  (`from` / `to`, numbers or dates) or a list (`in`). As in Power BI, a filter only affects
+  charts whose table is the filter's table or links to it.
+- `links` (optional) are relationships the AI proposes; they join the model only when the
+  key is unique and ≥ 80 % of the values are found in it, and never form a loop.
 
 The AI generates a comprehensive dashboard (4-5 KPIs + 7-10 varied charts) and the
 chatbot can return an updated spec to edit it live. Every type has a Power BI twin;
@@ -134,8 +165,14 @@ chatbot can return an updated spec to edit it live. Every type has a Power BI tw
 
 ## Power BI export
 
-The web dashboard and the downloaded project are built from the same rules (`lib/look.js`),
-so what the page shows is what Power BI shows: the same charts, numbers, layout and colours.
+The web dashboard and the downloaded project are built from the same rules (`lib/look.js`,
+`lib/model.js`), so what the page shows is what Power BI shows: the same charts, numbers,
+layout and colours.
+
+- **Model:** one table per web table (each with a hidden unique `Row` index), the links as
+  relationships (many → one, single direction), key columns as text on both sides.
+- **Filters:** dashboard filters become page filters, chart filters visual filters (range
+  = Advanced filter `>=` / `<=`, list = Basic filter).
 
 | Web chart | Power BI visual | Fields |
 |-----------|-----------------|--------|
@@ -163,8 +200,9 @@ so what the page shows is what Power BI shows: the same charts, numbers, layout 
   - *inside the project*: the cleaned rows, deflate-compressed + base64 in the M query
     (`Binary.Decompress(..., Compression.Deflate)` + `Json.Document`), like Power BI's
     "Enter data". Heavy above ~50k rows, so the dialog suggests the CSV option then;
-  - *separate `data.csv`*: the M query reads it from the `DataFile` parameter, which the
-    user points to the file once (steps in the zip's `README.txt`).
+  - *separate CSV files* (`data/<table>.csv`): the M queries read them from the
+    `DataFolder` parameter, which the user points to the folder once (steps in the zip's
+    `README.txt`).
 - **What differs:** Power BI's tooltips and axis ticks, cross-filtering on click (web: none),
   and line/area date axes are continuous in Power BI (gaps between dates show as distance).
 - Needs Power BI Desktop (Windows). After opening, Refresh loads the data.

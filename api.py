@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
+from datetime import date
 from google import genai
 from google.genai import types
 from config import GEMINI_API_KEY, GEMINI_HTTP_OPTIONS, GEMINI_MODEL
@@ -11,68 +12,135 @@ client = genai.Client(api_key=GEMINI_API_KEY, http_options=GEMINI_HTTP_OPTIONS)
 router = APIRouter()
 
 # ── Models ─────────────────────────────────────────────────────────────────────
+# The browser sends only a summary of each table (schema, stats, a few sample rows), never the data.
+
+class TableInfo(BaseModel):
+    name: str
+    columns: List[Dict[str, Any]]            # [{name, type}]
+    stats: Dict[str, Any] = {}               # per-column stats
+    sample: List[Dict[str, Any]] = []        # a few sample rows
+    row_count: int = 0
+    sources: List[str] = []                  # file names stacked into this table
+
+class Relationship(BaseModel):
+    from_: Dict[str, str] = Field(alias="from")   # {table, column} on the many side
+    to: Dict[str, str]                             # {table, column}, unique key
 
 class GenerateRequest(BaseModel):
-    columns: List[Dict[str, Any]]            # [{name, type}]
-    stats: Dict[str, Any]                    # per-column stats
-    sample: List[Dict[str, Any]]             # ~30 sample rows
-    row_count: int = 0
+    tables: List[TableInfo]
+    relationships: List[Relationship] = []
+    request: str = ""                        # what the user wants, in their own words
+    answers: List[Dict[str, Any]] = []       # [{question, answer}] from the clarifying page
+    allow_questions: bool = True             # false after the user answered once
 
 class ChatRequest(BaseModel):
     message: str
-    columns: List[Dict[str, Any]]
-    stats: Dict[str, Any]
-    sample: List[Dict[str, Any]]
-    row_count: int = 0
+    tables: List[TableInfo]
+    relationships: List[Relationship] = []
+    request: str = ""
     current_spec: Optional[Dict[str, Any]] = None
     history: Optional[List[Dict[str, str]]] = None   # [{role, content}]
 
-# ── Dashboard spec contract (shared with the frontend renderer) ────────────────
+# ── Dashboard spec contract (shared with the frontend: lib/model.js, aggregate.js, pbip.js) ──
 
 SPEC_DOC = """
 Dashboard spec = JSON object:
 {
   "title": "<short dashboard title>",
-  "charts": [ <chart>, ... ]    // 10-14 items total (including KPIs)
+  "filters": [ <filter>, ... ],   // apply to the WHOLE dashboard (may be empty)
+  "links": [ <link>, ... ],       // optional: relationships missing from the list below
+  "charts": [ <chart>, ... ]      // 10-14 items total (including KPIs)
 }
+
+link = { "from": "Table[Column]", "to": "OtherTable[KeyColumn]" }
+  Add a link when two tables are clearly related but that relationship is NOT in the "Relationships"
+  list (names in another language or style, e.g. Orders[Mã KH] → Customers[id]). "from" is the many
+  side (a column repeating the key), "to" a column with one row per value. The app checks each link
+  against the data and ignores wrong ones; charts may use a link you add.
+
+Columns are written "Table[Column]", exactly as listed (e.g. "Orders[Order Date]").
 
 chart = {
   "type": "kpi" | "bar" | "hbar" | "line" | "area" | "pie" | "donut" | "treemap" | "scatter" | "histogram" | "table",
   "title": "<chart title>",
-  "x":      "<column name>",     // dimension (category/date for most; number for scatter/histogram)
-  "y":      "<column name>",     // measure (numeric column); omit for count-based charts
-  "agg":    "sum" | "avg" | "count" | "min" | "max",   // how to aggregate y over each x group
+  "x":      "Table[Column]",     // dimension (category/date for most; number for scatter/histogram)
+  "y":      "Table[Column]",     // measure (numeric column); omit to count rows
+  "agg":    "sum" | "avg" | "count" | "min" | "max",
+  "table":  "<table name>",      // only when counting rows (no y): which table's rows to count
+  "filters": [ <filter>, ... ],  // optional, this chart only
   "bins":   <int>,               // histogram only (default 20)
   "limit":  <int>                // grouped charts: keep top-N groups (default 12)
 }
 
+filter = { "column": "Table[Column]", "from": <value>, "to": <value> }   // range, both ends included; either end may be omitted
+       | { "column": "Table[Column]", "in": [<value>, ...] }              // keep only these values
+Dates in filters are "YYYY-MM-DD". Values in "in" must be real values of that column (see the stats/samples).
+
 Rules:
-- "kpi": one headline number. Use y + agg (e.g. total revenue = sum of "amount"). No x.
+- Each chart aggregates ONE table: the table of y (or "table" when counting rows). x must be a column of
+  that same table, or of a table it links to through the relationships listed (many → one, e.g. Orders →
+  Customers lets you group Orders[Amount] by Customers[Region]). Never group by a column of a table that
+  is not reachable that way.
+- A filter only affects charts whose table is the filter's table or links to it (same direction).
+- If the request needs data from two tables that are not linked yet (e.g. revenue per subsidiary, where
+  revenue is in one table and the subsidiary in another), add the link in "links" and use it.
+- "kpi": one headline number. Use y + agg (e.g. total revenue = sum of an amount column). No x.
 - "bar": x = a category column, y = numeric measure with agg (or omit y to count rows). Best for short labels.
-- "hbar": horizontal bar — SAME as bar but better when category names are long. Prefer hbar over bar when labels are long.
-- "line"/"area": x = a date column (or ordered category), y = numeric measure with agg. Good for trends over time.
-- "pie": x = category, y = measure — proportions of a whole (use when ≤6 groups).
-- "donut": like pie but with a hollow center. Use for a clean part-to-whole view.
-- "treemap": x = category, y = measure — composition/share when there are many groups.
-- "scatter": x and y both numeric columns. Shows correlation.
+- "hbar": horizontal bar, better when category names are long.
+- "line"/"area": x = a date column (or ordered category), y = numeric measure with agg. Trends over time.
+- "pie": proportions of a whole (use when ≤6 groups). "donut": like pie with a hollow center.
+- "treemap": composition/share when there are many groups.
+- "scatter": x and y both numeric columns of the same table. Shows correlation.
 - "histogram": x = a numeric column. Shows distribution.
 - "table": x = a category column, y = numeric measure with agg → a small ranked table.
-- Only use column names that exist. Pick the chart type that best fits each insight — VARY the types
-  (mix bar/hbar, line/area, donut/pie/treemap) instead of using the same type repeatedly.
-- Be COMPREHENSIVE: produce 4-5 KPIs and 7-10 charts (10-14 items total). Analyze the data from many
-  angles — overall totals, a breakdown for EACH important categorical column, trends over every date
-  column, distributions of key numeric columns, correlations between numeric pairs, and top-N rankings.
-  Don't stop at a few charts; cover the dataset thoroughly.
+- A table with a "Source file" column was stacked from several files with the same columns (for example
+  one file per month, branch or subsidiary): "Source file" says which file each row came from, and is a
+  good dimension to compare them.
+- Only use tables and columns that exist. VARY the chart types (mix bar/hbar, line/area, donut/pie/treemap).
+- Be COMPREHENSIVE: 4-5 KPIs and 7-10 charts (10-14 items total), from many angles: totals, a breakdown
+  for each important category, trends over dates, distributions, correlations, top-N rankings.
 """
 
-def _build_data_context(columns, stats, sample, row_count):
-    cols = "\n".join(f"- {c['name']} ({c['type']})" for c in columns)
-    return (
-        f"Dataset has {row_count} rows.\n\n"
-        f"Columns:\n{cols}\n\n"
-        f"Per-column stats (JSON):\n{json.dumps(stats, ensure_ascii=False, default=str)[:6000]}\n\n"
-        f"Sample rows (JSON):\n{json.dumps(sample[:30], ensure_ascii=False, default=str)[:6000]}"
-    )
+QUESTION_DOC = """
+If (and only if) the user's request is ambiguous in a way that would change the dashboard, you may ask
+instead of guessing. Then return:
+{ "questions": [ { "id": "q1", "question": "<question>", "options": ["<option>", "<option>", ...] }, ... ] }
+- 1 to 3 questions, each with 2 to 5 options the user just clicks. No question that needs typed text.
+- Options must be concrete and self-contained, using the real data: actual date ranges ("01/08/2025 – 31/12/2025"),
+  actual column names and values. Put the most likely option first.
+- Typical reasons to ask: a relative period ("last 5 months") when the latest date in the data is far from
+  today (offer both: counted back from the latest date in the data, and from today, with their exact ranges);
+  a term that could mean several columns (which column is "revenue"?); a group that could be several
+  columns or tables (what is a "subsidiary" here?).
+- Write the questions and options in the SAME LANGUAGE as the user's request.
+Do not ask when the request is clear enough, when there is no request, or about things that do not
+change the dashboard. Otherwise return { "spec": <dashboard spec> }.
+"""
+
+def _rels(relationships):
+    return [{"from": r.from_, "to": r.to} for r in relationships]
+
+def _build_data_context(tables, relationships, request="", answers=None):
+    per_table = 6000 // max(1, len(tables))
+    sample_rows = 30 if len(tables) == 1 else 12
+    parts = [f"Today is {date.today().isoformat()}.\n"]
+    for t in tables:
+        cols = "\n".join(f"  - {c['name']} ({c['type']})" for c in t.columns)
+        src = f" (stacked from {len(t.sources)} files: {', '.join(t.sources[:12])})" if len(t.sources) > 1 else (f" (from {t.sources[0]})" if t.sources else "")
+        parts.append(
+            f"TABLE {t.name}{src}: {t.row_count} rows\n"
+            f"Columns:\n{cols}\n"
+            f"Stats (JSON): {json.dumps(t.stats, ensure_ascii=False, default=str)[:per_table]}\n"
+            f"Sample rows (JSON): {json.dumps(t.sample[:sample_rows], ensure_ascii=False, default=str)[:per_table]}\n"
+        )
+    rels = _rels(relationships)
+    parts.append("Relationships (many → one): " + ("; ".join(f"{r['from']['table']}[{r['from']['column']}] → {r['to']['table']}[{r['to']['column']}]" for r in rels) if rels else "none"))
+    if request.strip():
+        parts.append(f"\n=== USER'S REQUEST ===\n{request.strip()}")
+    if answers:
+        qa = "\n".join(f"- {a.get('question', '')} → {a.get('answer', '')}" for a in answers)
+        parts.append(f"\n=== USER'S ANSWERS TO YOUR QUESTIONS ===\n{qa}")
+    return "\n".join(parts)
 
 def _extract_json(text: str):
     raw = re.sub(r"^```(?:json)?\s*", "", text.strip()).rstrip("` \n")
@@ -86,11 +154,27 @@ async def health():
 
 @router.post("/api/ai-dashboard/generate")
 async def generate(req: GenerateRequest):
-    """Generate a dashboard spec from the dataset schema + stats + sample."""
+    """Design a dashboard from the tables' summaries and the user's request.
+    Returns {"spec": ...}, or {"questions": [...]} when the request needs clarifying first."""
+    if not req.tables:
+        raise HTTPException(status_code=422, detail="No data.")
+    has_request = bool(req.request.strip())
+    ask = req.allow_questions and has_request and not req.answers
+    lang = (
+        "Write the dashboard and chart titles in the same language as the user's request."
+        if has_request else "Write the dashboard and chart titles in English."
+    )
+    focus = (
+        "Build the dashboard around the user's request: its charts, KPIs and filters must answer it first "
+        "(use dashboard filters for a period or a subset it names), then add related views. "
+        if has_request else ""
+    )
     prompt = (
-        "You are a data analyst. Design an insightful dashboard for the dataset below.\n"
-        "Return ONLY valid JSON matching this spec, no other text:\n"
-        f"{SPEC_DOC}\n\n=== DATASET ===\n{_build_data_context(req.columns, req.stats, req.sample, req.row_count)}"
+        "You are a data analyst. Design an insightful dashboard for the data below. "
+        f"{focus}{lang}\n"
+        "Return ONLY valid JSON, no other text.\n"
+        + (QUESTION_DOC if ask else 'Return { "spec": <dashboard spec> }. Do not ask questions.\n')
+        + f"\n{SPEC_DOC}\n\n=== DATA ===\n{_build_data_context(req.tables, req.relationships, req.request, req.answers)}"
     )
     try:
         resp = client.models.generate_content(
@@ -98,10 +182,24 @@ async def generate(req: GenerateRequest):
             contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
             config=types.GenerateContentConfig(temperature=0.3, max_output_tokens=8192),
         )
-        return _extract_json(resp.text)
+        out = _extract_json(resp.text)
     except Exception as e:
         print(f"generate error: {e}")
         raise HTTPException(status_code=500, detail="Couldn't generate the dashboard. Please try again.")
+
+    questions = out.get("questions") if isinstance(out, dict) else None
+    if ask and isinstance(questions, list) and questions:
+        clean = []
+        for i, q in enumerate(questions[:3]):
+            opts = [str(o) for o in (q.get("options") or []) if str(o).strip()][:5]
+            if q.get("question") and len(opts) >= 2:
+                clean.append({"id": str(q.get("id") or f"q{i + 1}"), "question": str(q["question"]), "options": opts})
+        if clean:
+            return {"questions": clean}
+    spec = out.get("spec") if isinstance(out, dict) and "spec" in out else out
+    if not isinstance(spec, dict) or not spec.get("charts"):
+        raise HTTPException(status_code=500, detail="Couldn't generate the dashboard. Please try again.")
+    return {"spec": spec}
 
 @router.post("/api/ai-dashboard/chat")
 async def chat(req: ChatRequest):
@@ -109,9 +207,10 @@ async def chat(req: ChatRequest):
     when the user asks to change/add/remove charts."""
     system = (
         "You are an AI data analyst assistant for a dashboard tool. You help the user understand "
-        "their dataset and adjust the dashboard. Always reply in English.\n\n"
-        "You can SEE: column schema, per-column statistics, and a sample of rows — but NOT the full dataset. "
-        "For exact aggregate numbers, reason from the provided stats; if a precise figure isn't available, say so plainly.\n\n"
+        "their data and adjust the dashboard. Reply in the same language as the user's message.\n\n"
+        "You can SEE: each table's column schema, per-column statistics, a sample of rows and the relationships "
+        "between tables, but NOT the full data. For exact aggregate numbers, reason from the provided stats; "
+        "if a precise figure isn't available, say so plainly.\n\n"
         "When the user asks to change the dashboard (add/remove/modify a chart, change chart type, group differently, "
         "filter, sort, etc.), return an UPDATED full dashboard spec.\n\n"
         "ALWAYS respond with ONLY valid JSON, no other text:\n"
@@ -119,9 +218,9 @@ async def chat(req: ChatRequest):
         "Set \"spec\" to null when the user is only asking for information (not changing the dashboard).\n\n"
         f"Dashboard spec format:\n{SPEC_DOC}"
     )
-    data_ctx = _build_data_context(req.columns, req.stats, req.sample, req.row_count)
+    data_ctx = _build_data_context(req.tables, req.relationships, req.request)
     if req.current_spec:
-        data_ctx += f"\n\nCurrent dashboard spec:\n{json.dumps(req.current_spec, ensure_ascii=False)[:4000]}"
+        data_ctx += f"\n\nCurrent dashboard spec:\n{json.dumps(req.current_spec, ensure_ascii=False)[:5000]}"
 
     contents = []
     for m in (req.history or [])[-8:]:
