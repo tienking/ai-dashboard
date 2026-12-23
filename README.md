@@ -73,6 +73,7 @@ ai-dashboard/
 ├── main.py                  # FastAPI entry point
 ├── api.py                   # Routes (namespaced /api/ai-dashboard/*)
 ├── config.py                # Env loader
+├── notify.py                # Telegram alert to the owner when someone builds a dashboard
 ├── requirements.txt
 ├── .env.example
 ├── .gitlab-ci.yml           # CI/CD (deploy on push to main)
@@ -218,6 +219,11 @@ layout and colours.
 Requires `GEMINI_API_KEY` in `.env` (reuses the tienmai-space key). Model is set via
 `GEMINI_MODEL` (default `gemini-3.7-flash`). Optional `GEMINI_BASE_URL` / `GEMINI_RELAY_TOKEN` send the calls
 through a relay (see below); empty = call Google directly.
+
+**Owner alert.** When someone builds a dashboard, the owner gets a Telegram message
+"📊 Có người đang dùng AI Dashboard" with only the size of the upload (files · tables · rows) —
+never the data or the request. One message per visitor (IP) per 30 minutes; sending never
+delays or fails a request. Set `TELEGRAM_TOKEN` / `TELEGRAM_CHAT_ID` in `.env`; empty = off.
 
 **Gemini relay.** Google refuses Gemini calls from the Racknerd VPS IP ("User location is not supported"), so on the VPS all Gemini calls go through a Cloudflare Worker relay (its URL is `GEMINI_BASE_URL`). It forwards `/v1beta/...` to `generativelanguage.googleapis.com` only when the `x-relay-token` header matches its `RELAY_TOKEN` secret; the Gemini key still travels as usual. Leave `GEMINI_BASE_URL` empty to call Google directly (local development).
 

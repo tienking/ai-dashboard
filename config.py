@@ -12,3 +12,7 @@ GEMINI_RELAY_TOKEN = os.getenv("GEMINI_RELAY_TOKEN") or ""
 GEMINI_HTTP_OPTIONS = ({"base_url": GEMINI_BASE_URL, "headers": {"x-relay-token": GEMINI_RELAY_TOKEN}}
                        if GEMINI_BASE_URL else None)
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
+
+# Telegram message to the owner when someone builds a dashboard (notify.py). Empty = off.
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")

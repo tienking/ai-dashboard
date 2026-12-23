@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import date
@@ -7,6 +7,8 @@ from google.genai import types
 from config import GEMINI_API_KEY, GEMINI_HTTP_OPTIONS, GEMINI_MODEL
 import json
 import re
+
+import notify
 
 client = genai.Client(api_key=GEMINI_API_KEY, http_options=GEMINI_HTTP_OPTIONS)
 router = APIRouter()
@@ -178,11 +180,15 @@ async def health():
     return {"status": "ok", "service": "ai-dashboard"}
 
 @router.post("/api/ai-dashboard/generate")
-async def generate(req: GenerateRequest):
+async def generate(req: GenerateRequest, request: Request):
     """Design a dashboard from the tables' summaries and the user's request.
     Returns {"spec": ...}, or {"questions": [...]} when the request needs clarifying first."""
     if not req.tables:
         raise HTTPException(status_code=422, detail="No data.")
+    # nginx sets X-Real-IP; uvicorn listens on 127.0.0.1 only, so the header can be trusted
+    ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
+    notify.visitor(ip, files=sum(max(1, len(t.sources)) for t in req.tables), tables=len(req.tables),
+                   rows=sum(t.row_count for t in req.tables))
     has_request = bool(req.request.strip())
     ask = req.allow_questions and has_request and not req.answers
     lang = _title_rule(req.language)
