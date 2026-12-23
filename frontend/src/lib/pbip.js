@@ -11,7 +11,8 @@
 // Format references: Microsoft json-schemas (fabric/item/report/definition, pbip, semanticModel)
 // and Power BI Desktop's own PBIP output. Schema versions below are ones Desktop accepts.
 import { zipSync, strToU8, deflateSync } from "fflate";
-import { COLORS, PALETTE, LAYOUT, toNum, dayKey, catKey, bins, sortOf } from "./look";
+import { LAYOUT, toNum, dayKey, catKey, bins, sortOf } from "./look";
+import { themeOf } from "./themes";
 import { makeModel } from "./model";
 
 const S = "https://developer.microsoft.com/json-schemas/fabric";
@@ -260,43 +261,44 @@ function layout(kpis, rest) {
   return { positions: out, height: Math.max(720, Math.ceil(y + pad)) };
 }
 
-function theme() {
+// The dashboard's colour theme (lib/themes.js) as a Power BI report theme.
+function theme(T) {
   const solid = (color) => ({ solid: { color } });
   return {
-    name: "AI Dashboard",
-    dataColors: PALETTE,
-    background: COLORS.card,
-    foreground: COLORS.text,
-    tableAccent: COLORS.accent,
+    name: `AI Dashboard · ${T.name}`,
+    dataColors: T.palette,
+    background: T.card,
+    foreground: T.text,
+    tableAccent: T.palette[0],
     textClasses: {
-      callout: { fontFace: "Segoe UI Semibold", color: COLORS.accent },
-      title: { fontFace: "Segoe UI Semibold", fontSize: 11, color: COLORS.text },
-      header: { fontFace: "Segoe UI Semibold", color: COLORS.text },
-      label: { fontFace: "Segoe UI", fontSize: 9, color: COLORS.muted },
+      callout: { fontFace: "Segoe UI Semibold", color: T.palette[0] },
+      title: { fontFace: "Segoe UI Semibold", fontSize: 11, color: T.text },
+      header: { fontFace: "Segoe UI Semibold", color: T.text },
+      label: { fontFace: "Segoe UI", fontSize: 9, color: T.muted },
     },
     visualStyles: {
       "*": {
         "*": {
-          background: [{ show: true, color: solid(COLORS.card), transparency: 0 }],
-          border: [{ show: true, color: solid(COLORS.border), radius: 14 }],
-          title: [{ show: true, fontColor: solid(COLORS.text), fontSize: 11, fontFamily: "Segoe UI Semibold" }],
-          categoryAxis: [{ labelColor: solid(COLORS.axis), showAxisTitle: false, gridlineColor: solid(COLORS.grid) }],
-          valueAxis: [{ labelColor: solid(COLORS.axis), showAxisTitle: false, gridlineColor: solid(COLORS.grid) }],
-          legend: [{ labelColor: solid(COLORS.muted) }],
-          labels: [{ color: solid(COLORS.text) }],
+          background: [{ show: true, color: solid(T.card), transparency: 0 }],
+          border: [{ show: true, color: solid(T.border), radius: 14 }],
+          title: [{ show: true, fontColor: solid(T.text), fontSize: 11, fontFamily: "Segoe UI Semibold" }],
+          categoryAxis: [{ labelColor: solid(T.axis), showAxisTitle: false, gridlineColor: solid(T.grid) }],
+          valueAxis: [{ labelColor: solid(T.axis), showAxisTitle: false, gridlineColor: solid(T.grid) }],
+          legend: [{ labelColor: solid(T.muted) }],
+          labels: [{ color: solid(T.text) }],
         },
       },
       page: {
         "*": {
-          background: [{ color: solid(COLORS.page), transparency: 0 }],
-          outspace: [{ color: solid(COLORS.page) }],
+          background: [{ color: solid(T.page), transparency: 0 }],
+          outspace: [{ color: solid(T.page) }],
         },
       },
-      cardVisual: { "*": { value: [{ fontColor: solid(COLORS.accent) }], label: [{ fontColor: solid(COLORS.muted) }] } },
+      cardVisual: { "*": { value: [{ fontColor: solid(T.palette[0]) }], label: [{ fontColor: solid(T.muted) }] } },
       tableEx: {
         "*": {
-          columnHeaders: [{ fontColor: solid(COLORS.text), backColor: solid(COLORS.card) }],
-          values: [{ fontColorPrimary: solid(COLORS.text), backColorPrimary: solid(COLORS.card), fontColorSecondary: solid(COLORS.text), backColorSecondary: solid(COLORS.card) }],
+          columnHeaders: [{ fontColor: solid(T.text), backColor: solid(T.card) }],
+          values: [{ fontColorPrimary: solid(T.text), backColorPrimary: solid(T.card), fontColorSecondary: solid(T.text), backColorSecondary: solid(T.card) }],
         },
       },
     },
@@ -379,7 +381,7 @@ function readme(name, mode, tables) {
  * mode: "embed" (data inside the model) or "csv" (data/<table>.csv + a DataFolder parameter).
  * Returns { blob, fileName, bytes, payloadBytes }.
  */
-export function buildPbip({ dataset, spec, mode = "embed" }) {
+export function buildPbip({ dataset, spec, mode = "embed", theme: theme_ }) {
   const name = projectName(spec?.title || dataset.name);
   const m = makeModel(dataset);
   const tables = m.tables;
@@ -433,7 +435,7 @@ export function buildPbip({ dataset, spec, mode = "embed" }) {
     resourcePackages: [{ name: "RegisteredResources", type: "RegisteredResources", items: [{ name: THEME_FILE, path: THEME_FILE, type: "CustomTheme" }] }],
     settings: { useStylableVisualContainerHeader: true, exportDataMode: "AllowSummarized", defaultDrillFilterOtherVisuals: true, allowChangeFilterTypes: true, useEnhancedTooltips: true, useDefaultAggregateDisplayName: true },
   }));
-  put(`${R}/StaticResources/RegisteredResources/${THEME_FILE}`, json(theme()));
+  put(`${R}/StaticResources/RegisteredResources/${THEME_FILE}`, json(theme(themeOf(theme_))));
   put(`${R}/definition/pages/pages.json`, json({ $schema: SCHEMA.pages, pageOrder: [pageId], activePageName: pageId }));
   put(`${R}/definition/pages/${pageId}/page.json`, json({
     $schema: SCHEMA.page, name: pageId, displayName: (spec?.title || "Dashboard").slice(0, 100), displayOption: "FitToWidth", height, width: LAYOUT.pageWidth,

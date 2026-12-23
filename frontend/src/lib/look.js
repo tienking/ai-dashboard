@@ -2,20 +2,7 @@
 // renderer (components/Charts.jsx, lib/aggregate.js) and the Power BI export (lib/pbip.js).
 // Change something here and both the page and the downloaded .pbip follow.
 
-// ── Colours (dark + orange; the exported theme.json uses the same values) ──
-export const COLORS = {
-  page: "#0f0f0f",
-  card: "#242424",
-  border: "#333333",
-  text: "#f0f0f0",
-  muted: "#9ca3af",
-  axis: "#6b7280",
-  grid: "#2f2f2f",
-  accent: "#ec563d",
-};
-
-// Series colours in a fixed order: the first one is the single-series colour (bars, lines, cards).
-export const PALETTE = ["#ec563d", "#60a5fa", "#4ade80", "#a78bfa", "#fbbf24", "#f472b6", "#22d3ee", "#fb923c", "#a3e635", "#e879f9", "#2dd4bf", "#f87171"];
+// Colours: the dashboard's theme, picked by the user — see lib/themes.js.
 
 // Power BI's own font, so the text looks the same in both (falls back off Windows).
 export const FONT = "'Segoe UI', 'Segoe UI Web (West European)', -apple-system, BlinkMacSystemFont, Inter, sans-serif";

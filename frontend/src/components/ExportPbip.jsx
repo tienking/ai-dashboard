@@ -11,7 +11,7 @@ const MODES = [
   { id: "csv", title: "Separate CSV files", text: "Lighter project: one CSV per table in a data folder. On first open, point the DataFolder parameter to it (steps in README.txt)." },
 ];
 
-export default function ExportPbip({ dataset, spec, onClose }) {
+export default function ExportPbip({ dataset, spec, theme, onClose }) {
   const big = dataset.rowCount > BIG_ROWS;
   const [mode, setMode] = useState(big ? "csv" : "embed");
   const [busy, setBusy] = useState(false);
@@ -22,7 +22,7 @@ export default function ExportPbip({ dataset, spec, onClose }) {
     // let the button show "Building…" before the (synchronous) work starts
     setTimeout(() => {
       try {
-        const { blob, fileName } = buildPbip({ dataset, spec, mode });
+        const { blob, fileName } = buildPbip({ dataset, spec, mode, theme });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url; a.download = fileName;

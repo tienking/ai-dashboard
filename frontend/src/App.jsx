@@ -5,6 +5,7 @@ import { makeModel, cleanSpec } from "./lib/model";
 import { saveDataset, listDatasets, getDataset, deleteDataset } from "./lib/db";
 import { generateDashboard, retitle } from "./lib/ai";
 import { LANGUAGES, lastLanguage, rememberLanguage, languageOf } from "./lib/lang";
+import { THEMES, themeOf, lastTheme, rememberTheme } from "./lib/themes";
 import Charts from "./components/Charts";
 import ChatPopup from "./components/ChatPopup";
 import ExportPbip from "./components/ExportPbip";
@@ -20,6 +21,22 @@ const textarea = { width: "100%", minHeight: 76, resize: "vertical", padding: "1
 
 const fileId = () => crypto.randomUUID();
 const select = { fontSize: 12, padding: "5px 8px", borderRadius: 8, border: "1px solid var(--border-hover)", background: "var(--bg-card)", color: "var(--text)", fontFamily: "var(--font-display)", cursor: "pointer", outline: "none" };
+
+// Dashboard colours: one of the 20 themes (lib/themes.js), with a swatch of the picked one.
+function ThemeSelect({ value, onChange, id }) {
+  const t = themeOf(value);
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+      <select id={id} value={t.id} onChange={(e) => onChange(e.target.value)} title="Colours of the dashboard (also in the Power BI download)" style={select}>
+        <optgroup label="Dark">{THEMES.filter((x) => x.mode === "dark").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+        <optgroup label="Light">{THEMES.filter((x) => x.mode === "light").map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>
+      </select>
+      <span aria-hidden="true" style={{ display: "inline-flex", gap: 3, padding: 4, borderRadius: 7, background: t.card, border: `1px solid ${t.border}` }}>
+        {t.palette.slice(0, 6).map((c) => <span key={c} style={{ width: 10, height: 14, borderRadius: 3, background: c }} />)}
+      </span>
+    </span>
+  );
+}
 
 // Dashboard language: titles of the dashboard and its charts only, never the data.
 function LanguageSelect({ value, onChange, disabled, id }) {
@@ -41,6 +58,7 @@ export default function App() {
   const [staged, setStaged] = useState([]); // [{ id, name, status: parsing|ok|error, parts, error }]
   const [request, setRequest] = useState("");
   const [language, setLanguage] = useState(lastLanguage);
+  const [theme, setTheme] = useState(lastTheme);
   const [dragOver, setDragOver] = useState(false);
   const [saved, setSaved] = useState([]);
   const fileRef = useRef(null);
@@ -123,8 +141,8 @@ export default function App() {
     try {
       const { tables, relationships } = combine(ready.flatMap((f) => f.parts));
       const names = ready.map((f) => f.name);
-      const ds = { id: crypto.randomUUID(), name: datasetName(names), files: names, createdAt: Date.now(), tables, relationships, request: request.trim(), answers: [], language };
-      rememberLanguage(language);
+      const ds = { id: crypto.randomUUID(), name: datasetName(names), files: names, createdAt: Date.now(), tables, relationships, request: request.trim(), answers: [], language, theme };
+      rememberLanguage(language); rememberTheme(theme);
       await saveDataset(ds);
       setDataset(ds); setSpec(null); setPreviewTable(0);
       setStaged([]); setRequest("");
@@ -133,7 +151,16 @@ export default function App() {
     } catch (e) {
       setError(e.message || "Couldn't combine the files.");
     }
-  }, [ready, parsing, request, language, refreshSaved, runGenerate]);
+  }, [ready, parsing, request, language, theme, refreshSaved, runGenerate]);
+
+  // Other colours: instant, no AI; kept with the dashboard and used by the Power BI download.
+  const changeTheme = useCallback((id) => {
+    if (!dataset) return;
+    rememberTheme(id);
+    const next = { ...dataset, theme: id };
+    setDataset(next);
+    saveDataset(next).then(refreshSaved);
+  }, [dataset, refreshSaved]);
 
   // Another dashboard language: same charts, titles rewritten (only the titles go to the AI).
   const changeLanguage = useCallback(async (lang) => {
@@ -262,6 +289,12 @@ export default function App() {
               <span style={{ fontSize: 12, color: "var(--text-muted)" }}>For the dashboard and chart titles — your data stays as it is.</span>
             </div>
 
+            <div style={{ marginTop: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <label htmlFor="theme" style={label}>DASHBOARD COLOURS</label>
+              <ThemeSelect id="theme" value={theme} onChange={setTheme} />
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>You can change them any time — no new AI call.</span>
+            </div>
+
             <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 12 }}>
               <button onClick={build} disabled={!ready.length || parsing}
                 style={{ ...primary, opacity: !ready.length || parsing ? 0.5 : 1, cursor: !ready.length || parsing ? "default" : "pointer" }}>
@@ -370,6 +403,7 @@ export default function App() {
                 {spec && !generating && (
                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     {retitling && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Translating titles…</span>}
+                    <ThemeSelect value={dataset.theme} onChange={changeTheme} />
                     <LanguageSelect value={languageOf(dataset)} onChange={changeLanguage} disabled={retitling} />
                     <button onClick={() => setExporting(true)} title="Download this dashboard as a Power BI project (.pbip)"
                       style={{ ...btn, color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}>
@@ -397,7 +431,7 @@ export default function App() {
               {!generating && error && <p style={{ fontSize: 13, color: "#f87171", marginBottom: 12 }}>{error}</p>}
               {!generating && note && <p style={{ fontSize: 12, color: "#fbbf24", marginBottom: 12 }}>{note}</p>}
 
-              {!generating && !questions && spec && <Charts spec={spec} model={model} />}
+              {!generating && !questions && spec && <Charts spec={spec} model={model} theme={dataset.theme} />}
 
               {!generating && !questions && !spec && (
                 <div style={{ padding: "24px 0" }}>
@@ -450,7 +484,7 @@ export default function App() {
       </main>
 
       {dataset && model && <ChatPopup model={model} request={dataset.request || ""} language={languageOf(dataset)} spec={spec} onSpecUpdate={applySpec} />}
-      {exporting && dataset && spec && <ExportPbip dataset={{ ...modelOf(dataset), name: dataset.name, rowCount: totalRows }} spec={spec} onClose={() => setExporting(false)} />}
+      {exporting && dataset && spec && <ExportPbip dataset={{ ...modelOf(dataset), name: dataset.name, rowCount: totalRows }} spec={spec} theme={dataset.theme} onClose={() => setExporting(false)} />}
     </div>
   );
 }

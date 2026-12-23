@@ -36,6 +36,11 @@ never leaves your device.
    The data is never translated: axes, values, table headers and filters show it as it is
    in the files. Changing it on a finished dashboard rewrites only the titles (only the
    titles go to the AI); the charts stay the same.
+   **Dashboard colours** (dropdown, 10 dark + 10 light themes, the last pick is remembered) —
+   page, card, text and 8 series colours; changing them is instant (no AI) and the Power BI
+   download uses the same theme. Every palette passed a colour check against its own card:
+   lightness band, chroma, colour-blind and normal-vision separation of neighbouring colours,
+   ≥ 3:1 contrast.
 5. **AI dashboard** — per table: schema + stats + a 30-row sample, plus the links, the
    request and today's date go to Gemini, which returns a dashboard spec (charts, columns,
    aggregations, filters; titles in the dashboard language). It may also propose a link the
@@ -105,7 +110,8 @@ ai-dashboard/
             ├── analyze.js       # Column type inference + per-column stats
             ├── combine.js       # Parts → tables (stacked or separate) + relationships
             ├── model.js         # Table[Column] refs, links, filters; checks a spec
-            ├── look.js          # Shared colours, font, grid, value labels, date/bin rules
+            ├── look.js          # Shared font, grid, value labels, sort, date/bin rules
+            ├── themes.js        # The 20 dashboard colour themes (web + Power BI theme)
             ├── aggregate.js     # Spec → aggregated chart data (client-side)
             ├── pbip.js          # Spec + data → zipped Power BI project
             ├── db.js            # IndexedDB save/list/get/delete
@@ -212,8 +218,9 @@ layout and colours.
   is off), histogram bins are labelled by their start, rounded alike, empty bins not shown.
 - **Layout:** one page 1280 px wide, KPI cards in one row, then charts in 3 columns; the
   page grows with the number of charts (Fit to width).
-- **Theme:** `StaticResources/RegisteredResources/AIDashboardTheme.json` carries the page
-  colours (dark, orange accent), series colours in the web's order, and Segoe UI.
+- **Theme:** `StaticResources/RegisteredResources/AIDashboardTheme.json` carries the chosen
+  dashboard theme (`lib/themes.js`): page and card colours, series colours in the web's order,
+  and Segoe UI.
 - **Data, the user's choice:**
   - *inside the project*: the cleaned rows, deflate-compressed + base64 in the M query
     (`Binary.Decompress(..., Compression.Deflate)` + `Json.Document`), like Power BI's
