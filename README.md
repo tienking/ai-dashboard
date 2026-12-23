@@ -55,7 +55,7 @@ never leaves your device.
 
 | Layer | Tool |
 |-------|------|
-| Backend | Python / FastAPI · Uvicorn (port **8002**) · google-genai (Gemini `gemini-3.6-flash`) |
+| Backend | Python / FastAPI · Uvicorn (port **8002**) · google-genai (Gemini `gemini-3.7-flash`) |
 | Frontend | React 19 + Vite (base `/projects/ai-dashboard/`) |
 | Parsing | PapaParse (CSV/TSV) + SheetJS/xlsx (Excel) + JSON/JSON Lines in a Web Worker |
 | Charts | Recharts · client-side aggregation engine |
@@ -216,7 +216,7 @@ layout and colours.
 - Needs Power BI Desktop (Windows). After opening, Refresh loads the data.
 
 Requires `GEMINI_API_KEY` in `.env` (reuses the tienmai-space key). Model is set via
-`GEMINI_MODEL` (default `gemini-3.6-flash`). Optional `GEMINI_BASE_URL` / `GEMINI_RELAY_TOKEN` send the calls
+`GEMINI_MODEL` (default `gemini-3.7-flash`). Optional `GEMINI_BASE_URL` / `GEMINI_RELAY_TOKEN` send the calls
 through a relay (see below); empty = call Google directly.
 
 **Gemini relay.** Google refuses Gemini calls from the Racknerd VPS IP ("User location is not supported"), so on the VPS all Gemini calls go through a Cloudflare Worker relay (its URL is `GEMINI_BASE_URL`). It forwards `/v1beta/...` to `generativelanguage.googleapis.com` only when the `x-relay-token` header matches its `RELAY_TOKEN` secret; the Gemini key still travels as usual. Leave `GEMINI_BASE_URL` empty to call Google directly (local development).

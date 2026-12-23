@@ -11,4 +11,4 @@ GEMINI_BASE_URL = os.getenv("GEMINI_BASE_URL") or ""
 GEMINI_RELAY_TOKEN = os.getenv("GEMINI_RELAY_TOKEN") or ""
 GEMINI_HTTP_OPTIONS = ({"base_url": GEMINI_BASE_URL, "headers": {"x-relay-token": GEMINI_RELAY_TOKEN}}
                        if GEMINI_BASE_URL else None)
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.7-flash")
