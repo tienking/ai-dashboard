@@ -21,7 +21,9 @@ never leaves your device.
    e.g. `2025-06`); different columns stay separate tables, linked like Power BI
    relationships (many → one) when a column's values are found in another table's unique
    key — by name (`customer_id` → `customers[id]`, `Mã KH` → `id`) or, with stricter checks,
-   by values alone. Column types and stats are computed client-side.
+   by values alone. A key must pass Power BI's rules: no blank rows and no value twice, compared
+   case-insensitively as Power BI does; long texts (reviews, comments) are never keys. Links
+   match case-insensitively on the web too, so the numbers agree with Power BI. Column types and stats are computed client-side.
 3. **Your request** (optional, any language) — e.g. *"Revenue over the last 5 months per
    subsidiary"*. If it can be read several ways ("last 5 months" of the data, or up to
    today?), the AI first asks 1–3 questions **with ready answers to click** (A / B / C, no

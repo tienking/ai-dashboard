@@ -9,7 +9,26 @@
 //   Both key columns become text ("category"), so they match the same way on the web and in
 //   Power BI. No loops: each pair of tables at most once, and no cycles.
 import { analyzeColumns } from "./analyze";
-import { catKey } from "./look";
+import { linkKey } from "./look";
+
+// A column can be the "one" side of a relationship only if Power BI will accept it: no blank
+// rows, and no value twice — compared the way Power BI does (case-insensitive; to be safe also
+// ignoring spaces at the ends and doubled inside). Long texts (reviews, comments) are never keys.
+// Returns the set of its values (linkKey) or null.
+const KEY_MAX_LENGTH = 100;
+function keySet(rows, col) {
+  if (rows.length < 2) return null;
+  const set = new Set(), strict = new Set();
+  for (const r of rows) {
+    const k = linkKey(r[col]);
+    if (k === null || k.length > KEY_MAX_LENGTH) return null;
+    const s = k.trim().replace(/\s+/g, " ");
+    if (!s || strict.has(s)) return null;
+    strict.add(s);
+    set.add(k);
+  }
+  return set;
+}
 
 export const SOURCE_COLUMN = "Source file";
 
@@ -57,7 +76,7 @@ function nameScore(a, b, tableB) {
 function findRelationships(tables) {
   const keys = (t, c) => {
     const out = [];
-    for (const r of t.rows) { const k = catKey(r[c]); if (k !== null) out.push(k); }
+    for (const r of t.rows) { const k = linkKey(r[c]); if (k !== null) out.push(k); }
     return out;
   };
   // unique, non-empty columns are key candidates
@@ -65,10 +84,8 @@ function findRelationships(tables) {
   for (const B of tables) {
     for (const c of B.columns) {
       if (c.name === SOURCE_COLUMN) continue;
-      const ks = keys(B, c.name);
-      if (ks.length < 2 || ks.length < B.rows.length * 0.95) continue;
-      const set = new Set(ks);
-      if (set.size === ks.length) candidates.push({ table: B, column: c.name, set });
+      const set = keySet(B.rows, c.name);
+      if (set) candidates.push({ table: B, column: c.name, set });
     }
   }
   const found = [];
@@ -194,10 +211,9 @@ export function acceptLinks(tables, relationships, links) {
     const a = find(parse(l?.from)), b = find(parse(l?.to));
     if (!a || !b || a.t === b.t) continue;
     if (root(a.t.name) === root(b.t.name)) continue; // already linked (directly or not): no loops
-    const keyVals = b.t.rows.map((r) => catKey(r[b.column])).filter((k) => k !== null);
-    const set = new Set(keyVals);
-    if (keyVals.length < 2 || set.size !== keyVals.length || keyVals.length < b.t.rows.length * 0.95) continue;
-    const vals = a.t.rows.map((r) => catKey(r[a.column])).filter((k) => k !== null);
+    const set = keySet(b.t.rows, b.column);
+    if (!set) continue;
+    const vals = a.t.rows.map((r) => linkKey(r[a.column])).filter((k) => k !== null);
     if (!vals.length || vals.filter((v) => set.has(v)).length / vals.length < 0.8) continue;
     const rel = { from: { table: a.t.name, column: a.column }, to: { table: b.t.name, column: b.column } };
     parent.set(root(a.t.name), root(b.t.name));
@@ -212,8 +228,22 @@ export function acceptLinks(tables, relationships, links) {
 }
 
 /** Old saved dashboards (one table: dataset.rows/columns) → the model shape. */
+// Links saved before v1.7.1 were checked less strictly (exact-case uniqueness, a few blanks
+// allowed); Power BI refuses such keys. Each saved list is checked once against keySet.
+const checked = new WeakMap();
+function safeRelationships(tables, rels) {
+  if (!rels?.length) return [];
+  if (!checked.has(rels)) {
+    checked.set(rels, rels.filter((r) => {
+      const t = tables.find((x) => x.name === r.to.table);
+      return t && keySet(t.rows, r.to.column);
+    }));
+  }
+  return checked.get(rels);
+}
+
 export function modelOf(ds) {
-  if (ds.tables) return { tables: ds.tables, relationships: ds.relationships || [] };
+  if (ds.tables) return { tables: ds.tables, relationships: safeRelationships(ds.tables, ds.relationships) };
   return {
     tables: [{ name: cleanName(baseName(ds.name || "Data")), sources: [ds.name], columns: ds.columns, stats: ds.stats, rows: ds.rows, rowCount: ds.rowCount }],
     relationships: [],

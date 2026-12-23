@@ -88,6 +88,9 @@ export function dayKey(v) {
 }
 
 // A category cell as text (null for empty: those rows are left out of grouped charts).
+// Matching across a relationship: Power BI compares text case-insensitively ("ABC" = "abc").
+export const linkKey = (v) => { const k = catKey(v); return k === null ? null : k.normalize("NFC").toLowerCase(); };
+
 export const catKey = (v) => (v === null || v === undefined || v === "" ? null : v instanceof Date ? dayKey(v) : String(v));
 
 // ── Histogram bins: equal widths from min to max; each value is labelled by its bin's start ──

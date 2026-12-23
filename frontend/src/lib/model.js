@@ -7,7 +7,7 @@
 //   (Orders → Customers): the value is looked up, as Power BI's relationships do.
 // - A filter (dashboard or chart) applies when its column's table is F or reachable from F;
 //   otherwise it does nothing, again as in Power BI (filters flow from the one side to the many).
-import { catKey, dayKey, toNum, valueOf, chartType, parseRef } from "./look";
+import { catKey, linkKey, dayKey, toNum, valueOf, chartType, parseRef } from "./look";
 
 export function makeModel({ tables, relationships = [] }) {
   const byName = new Map(tables.map((t) => [t.name.toLowerCase(), t]));
@@ -52,7 +52,7 @@ export function makeModel({ tables, relationships = [] }) {
   function index(rel) {
     if (!indexes.has(rel)) {
       const m = new Map();
-      for (const r of table(rel.to.table).rows) { const k = catKey(r[rel.to.column]); if (k !== null && !m.has(k)) m.set(k, r); }
+      for (const r of table(rel.to.table).rows) { const k = linkKey(r[rel.to.column]); if (k !== null && !m.has(k)) m.set(k, r); }
       indexes.set(rel, m);
     }
     return indexes.get(rel);
@@ -67,7 +67,7 @@ export function makeModel({ tables, relationships = [] }) {
     return (row) => {
       let r = row;
       for (let i = 0; i < hops.length; i++) {
-        r = idx[i].get(catKey(r[hops[i].from.column]));
+        r = idx[i].get(linkKey(r[hops[i].from.column]));
         if (!r) return undefined;
       }
       return r[ref.column];
