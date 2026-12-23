@@ -53,6 +53,7 @@ class GenerateRequest(BaseModel):
     request: str = ""                        # what the user wants, in their own words
     answers: List[Dict[str, Any]] = []       # [{question, answer}] from the clarifying page
     allow_questions: bool = True             # false after the user answered once
+    regenerate: bool = False                 # the user pressed ↻ Regenerate (always alerts the owner)
 
 class ChatRequest(BaseModel):
     message: str
@@ -199,7 +200,7 @@ async def generate(req: GenerateRequest, request: Request):
     # nginx sets X-Real-IP; uvicorn listens on 127.0.0.1 only, so the header can be trusted
     ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
     notify.visitor(ip, files=sum(max(1, len(t.sources)) for t in req.tables), tables=len(req.tables),
-                   rows=sum(t.row_count for t in req.tables))
+                   rows=sum(t.row_count for t in req.tables), regenerate=req.regenerate)
     has_request = bool(req.request.strip())
     ask = req.allow_questions and has_request and not req.answers
     lang = _title_rule(req.language)

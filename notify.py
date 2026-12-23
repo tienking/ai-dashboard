@@ -1,5 +1,6 @@
 """Telegram message to the owner when someone builds a dashboard: "📊 Có người đang dùng AI Dashboard"
 plus the size of what they uploaded (files, tables, rows) — never the data or the request text.
+Every ↻ Regenerate is reported too ("🔄 Có người vừa Regenerate dashboard"), with no cooldown.
 Off when TELEGRAM_TOKEN or TELEGRAM_CHAT_ID is empty. Sending never delays or fails a request."""
 from __future__ import annotations
 
@@ -19,17 +20,19 @@ _last: dict[str, float] = {}
 _tasks: set[asyncio.Task] = set()   # keep fire-and-forget tasks alive until they finish
 
 
-def visitor(ip: str, files: int, tables: int, rows: int) -> None:
+def visitor(ip: str, files: int, tables: int, rows: int, regenerate: bool = False) -> None:
     if not (config.TELEGRAM_TOKEN and config.TELEGRAM_CHAT_ID):
         return
     now = time.time()
-    if now - _last.get(ip, 0) < COOLDOWN:
+    # the owner asked for every Regenerate; other builds once per visitor per 30 minutes
+    if not regenerate and now - _last.get(ip, 0) < COOLDOWN:
         return
     _last[ip] = now
     if len(_last) > 2000:   # forget old visitors
         for k in [k for k, t in _last.items() if t < now - COOLDOWN]:
             del _last[k]
-    text = f"📊 Có người đang dùng AI Dashboard\n{files} file · {tables} bảng · {rows:,} dòng".replace(",", ".")
+    head = "🔄 Có người vừa Regenerate dashboard" if regenerate else "📊 Có người đang dùng AI Dashboard"
+    text = f"{head}\n{files} file · {tables} bảng · {rows:,} dòng".replace(",", ".")
     task = asyncio.create_task(_send(text))
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)

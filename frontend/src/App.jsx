@@ -375,7 +375,7 @@ export default function App() {
                       style={{ ...btn, color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}>
                       ↓ Power BI
                     </button>
-                    <button onClick={() => runGenerate(dataset, { request: dataset.request || "", answers: dataset.answers || [], allowQuestions: false, auto: dataset.requestAuto })} style={btn}>
+                    <button onClick={() => runGenerate(dataset, { request: dataset.request || "", answers: dataset.answers || [], allowQuestions: false, auto: dataset.requestAuto, regenerate: true })} style={btn}>
                       ↻ Regenerate
                     </button>
                   </div>

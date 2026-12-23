@@ -35,8 +35,8 @@ async function post(path, body) {
  * → { spec } or { questions: [{ id, question, options }] } (only when allowQuestions and the
  * request needs clarifying). answers: [{ question, answer }].
  */
-export function generateDashboard(model, { request = "", answers = [], allowQuestions = true, language = "en" } = {}) {
-  return post("generate", { ...summary(model), request, answers, allow_questions: allowQuestions, language });
+export function generateDashboard(model, { request = "", answers = [], allowQuestions = true, language = "en", regenerate = false } = {}) {
+  return post("generate", { ...summary(model), request, answers, allow_questions: allowQuestions, language, regenerate });
 }
 
 export function chatAboutData(model, message, currentSpec, history, request = "", language = "en") {

@@ -231,7 +231,8 @@ through a relay (see below); empty = call Google directly.
 
 **Owner alert.** When someone builds a dashboard, the owner gets a Telegram message
 "📊 Có người đang dùng AI Dashboard" with only the size of the upload (files · tables · rows) —
-never the data or the request. One message per visitor (IP) per 30 minutes; sending never
+never the data or the request. One message per visitor (IP) per 30 minutes, except
+↻ Regenerate, which is reported every time ("🔄 Có người vừa Regenerate dashboard"); sending never
 delays or fails a request. Set `TELEGRAM_TOKEN` / `TELEGRAM_CHAT_ID` in `.env`; empty = off.
 
 **Gemini relay.** Google refuses Gemini calls from the Racknerd VPS IP ("User location is not supported"), so on the VPS all Gemini calls go through a Cloudflare Worker relay (its URL is `GEMINI_BASE_URL`). It forwards `/v1beta/...` to `generativelanguage.googleapis.com` only when the `x-relay-token` header matches its `RELAY_TOKEN` secret; the Gemini key still travels as usual. Leave `GEMINI_BASE_URL` empty to call Google directly (local development).
