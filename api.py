@@ -96,8 +96,19 @@ chart = {
   "table":  "<table name>",      // only when counting rows (no y): which table's rows to count
   "filters": [ <filter>, ... ],  // optional, this chart only
   "bins":   <int>,               // histogram only (default 20)
-  "limit":  <int>                // grouped charts: keep top-N groups (default 12)
+  "limit":  <int>,               // grouped charts: keep top-N groups (default 12)
+  "sort":   "value_desc" | "value_asc" | "label_asc" | "label_desc"
+                                 // grouped charts (bar/hbar/pie/donut/treemap/table): order of the groups
 }
+
+Choose "sort" for each grouped chart from what the request and the chart are about:
+- rankings, "top/best/most" → "value_desc" (the limit keeps the N largest);
+- "least/worst/slowest/bottom" → "value_asc" (the limit then keeps the N SMALLEST);
+- periods (dates, months, quarters, years, files per month) or a natural order (sizes, levels, age
+  groups, steps) → "label_asc" (oldest → newest / small → large), or "label_desc" for newest first;
+- names to look up (alphabetical lists) → "label_asc".
+Omit it for the default: date columns in time order, everything else largest first. Line/area charts
+are always in x order; histograms in bin order.
 
 filter = { "column": "Table[Column]", "from": <value>, "to": <value> }   // range, both ends included; either end may be omitted
        | { "column": "Table[Column]", "in": [<value>, ...] }              // keep only these values

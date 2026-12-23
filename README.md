@@ -155,6 +155,7 @@ The backend is a thin Gemini proxy — it never receives or stores raw data.
   { "type": "kpi|bar|hbar|line|area|pie|donut|treemap|scatter|histogram|table",
     "title": "...", "x": "Customers[Region]", "y": "Sales[Amount]",
     "agg": "sum|avg|count|min|max", "table": "Sales", "limit": 12, "bins": 20,
+    "sort": "value_desc|value_asc|label_asc|label_desc",
     "filters": [ { "column": "Customers[Company]", "in": ["A", "B"] } ] }
 ]}
 ```
@@ -165,6 +166,10 @@ The backend is a thin Gemini proxy — it never receives or stores raw data.
   a chart's own `filters` apply to it alone (⏷ next to its title). A filter is a range
   (`from` / `to`, numbers or dates) or a list (`in`). As in Power BI, a filter only affects
   charts whose table is the filter's table or links to it.
+- `sort` (grouped charts) is chosen by the AI from the request: rankings largest first,
+  "least / worst" smallest first (`value_asc`: the limit then keeps the N smallest), periods
+  and natural orders by label (oldest → newest), name lists A→Z. Omitted: date columns in
+  time order, everything else largest first. Line/area follow x, histograms their bins.
 - `links` (optional) are relationships the AI proposes; they join the model only when the
   key is unique and ≥ 80 % of the values are found in it, and never form a loop.
 
@@ -200,8 +205,8 @@ layout and colours.
   `Average of x`, `Min of x`, `Max of x`; `count` is `Count of rows` (count of the hidden
   `Row` index column).
 - **Same rules on both sides:** rows with a blank category are left out (a "not blank"
-  visual filter), grouped charts keep the top N groups by value (a Top N visual filter, only
-  when there are more groups), dates group by day and show as `yyyy-mm-dd` (Auto date/time
+  visual filter), grouped charts keep the top N groups by value (a Top N visual filter; bottom N
+  for `value_asc`) and are ordered by `sort` (the visual's sort definition), dates group by day and show as `yyyy-mm-dd` (Auto date/time
   is off), histogram bins are labelled by their start, rounded alike, empty bins not shown.
 - **Layout:** one page 1280 px wide, KPI cards in one row, then charts in 3 columns; the
   page grows with the number of charts (Fit to width).

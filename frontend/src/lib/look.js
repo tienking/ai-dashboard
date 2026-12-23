@@ -39,6 +39,17 @@ const AGG = {
 };
 export const COUNT_FN = 5; // CountNonNull
 
+// Order of a grouped chart's groups (bar/hbar/pie/donut/treemap/table), set per chart by the AI
+// from the request: "value_desc" (largest first), "value_asc", "label_asc" (A→Z, oldest → newest,
+// small → large), "label_desc". Default: dates in time order, everything else largest first.
+// With "value_asc" the limit keeps the N smallest groups (bottom N), otherwise the N largest.
+export const SORTS = ["value_desc", "value_asc", "label_asc", "label_desc"];
+export function sortOf(chart, xType) {
+  const s = SORTS.includes(chart.sort) ? chart.sort : xType === "date" ? "label_asc" : "value_desc";
+  const [by, dir] = s.split("_");
+  return { by, dir, bottom: s === "value_asc" };
+}
+
 // "Table[Column]" → { table, column }; a plain "Column" → { table: null, column }.
 export function parseRef(ref) {
   const s = String(ref ?? "").trim();

@@ -11,7 +11,7 @@
 // Format references: Microsoft json-schemas (fabric/item/report/definition, pbip, semanticModel)
 // and Power BI Desktop's own PBIP output. Schema versions below are ones Desktop accepts.
 import { zipSync, strToU8, deflateSync } from "fflate";
-import { COLORS, PALETTE, LAYOUT, toNum, dayKey, catKey, bins } from "./look";
+import { COLORS, PALETTE, LAYOUT, toNum, dayKey, catKey, bins, sortOf } from "./look";
 import { makeModel } from "./model";
 
 const S = "https://developer.microsoft.com/json-schemas/fabric";
@@ -93,7 +93,7 @@ function notBlankFilter(ref) {
 }
 
 // Keeps the top N categories by the chart's value (Power BI's Top N visual filter).
-function topNFilter(x, valueRef, fn, n) {
+function topNFilter(x, valueRef, fn, n, bottom = false) {
   const inner = aliases([x.table, valueRef.table]);
   const outer = aliases([x.table]);
   return {
@@ -106,7 +106,7 @@ function topNFilter(x, valueRef, fn, n) {
           Expression: { Subquery: { Query: {
             Version: 2, From: inner.From,
             Select: [{ ...inner.src(x), Name: "field" }],
-            OrderBy: [{ Direction: 2, Expression: { Aggregation: { Expression: inner.src(valueRef), Function: fn } } }],
+            OrderBy: [{ Direction: bottom ? 1 : 2, Expression: { Aggregation: { Expression: inner.src(valueRef), Function: fn } } }],
             Top: n,
           } } },
           Type: 2,
@@ -163,11 +163,13 @@ function visualFor(chart, ctx, position) {
   const filters = [];
   const objects = {};
   const sortBy = (field, direction) => { sortDefinition = { sort: [{ field, direction }], isDefaultSort: false }; };
-  // Grouped charts: blank categories out, the top N groups, largest first.
+  // Grouped charts: blank categories out, the top N groups (bottom N for "value_asc"), ordered
+  // by chart.sort like the web (look.js sortOf).
   const grouped = () => {
+    const s = sortOf(chart, ctx.m.typeOf(x));
     filters.push(notBlankFilter(x));
-    filters.push(topNFilter(x, valueRef, rc.value.fn, chart.limit || 12));
-    sortBy(agg(valueRef, rc.value.fn), "Descending");
+    filters.push(topNFilter(x, valueRef, rc.value.fn, chart.limit || 12, s.bottom));
+    sortBy(s.by === "label" ? col(x) : agg(valueRef, rc.value.fn), s.dir === "asc" ? "Ascending" : "Descending");
   };
 
   switch (type) {

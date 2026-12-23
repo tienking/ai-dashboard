@@ -4,9 +4,10 @@
 // The rules match what the Power BI export asks Power BI to compute (lib/pbip.js), so the
 // numbers agree: each chart aggregates its fact table (model.js), x is looked up through the
 // links, dashboard + chart filters apply, rows with an empty category are left out, "count"
-// counts rows, top-N keeps the largest groups, dates group by day, histogram bins are labelled
+// counts rows, top-N keeps the largest groups (smallest for "value_asc"), groups are ordered by
+// chart.sort (look.js sortOf), dates group by day, histogram bins are labelled
 // by their start.
-import { toNum, dayKey, catKey, bins } from "./look";
+import { toNum, dayKey, catKey, bins, sortOf } from "./look";
 
 function aggregate(values, agg) {
   if (agg === "count") return values.length;
@@ -82,8 +83,19 @@ export function computeChart(chart, m, dashFilters = []) {
     case "donut":
     case "treemap":
     case "table": {
-      const data = group(rows, m.getter(rc.F, rc.x), m.typeOf(rc.x), rc.value).sort((a, b) => b.value - a.value);
-      return { kind: rc.type, data: data.length > limit ? data.slice(0, limit) : data };
+      // keep the top N groups by value (bottom N for "value_asc"), then order them as asked
+      const xType = m.typeOf(rc.x);
+      const s = sortOf(chart, xType);
+      let data = group(rows, m.getter(rc.F, rc.x), xType, rc.value)
+        .sort((a, b) => (s.bottom ? a.value - b.value : b.value - a.value));
+      if (data.length > limit) data = data.slice(0, limit);
+      if (s.by === "label") {
+        const cmp = xType === "number" ? (a, b) => toNum(a.name) - toNum(b.name)
+          : xType === "date" ? (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+          : (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: false });
+        data.sort((a, b) => (s.dir === "asc" ? cmp(a, b) : cmp(b, a)));
+      }
+      return { kind: rc.type, data };
     }
     case "line":
     case "area": {
