@@ -37,7 +37,7 @@ Dashboard spec = JSON object:
 }
 
 chart = {
-  "type": "kpi" | "bar" | "hbar" | "line" | "area" | "pie" | "donut" | "radial" | "treemap" | "scatter" | "histogram" | "table",
+  "type": "kpi" | "bar" | "hbar" | "line" | "area" | "pie" | "donut" | "treemap" | "scatter" | "histogram" | "table",
   "title": "<chart title>",
   "x":      "<column name>",     // dimension (category/date for most; number for scatter/histogram)
   "y":      "<column name>",     // measure (numeric column); omit for count-based charts
@@ -52,14 +52,13 @@ Rules:
 - "hbar": horizontal bar — SAME as bar but better when category names are long. Prefer hbar over bar when labels are long.
 - "line"/"area": x = a date column (or ordered category), y = numeric measure with agg. Good for trends over time.
 - "pie": x = category, y = measure — proportions of a whole (use when ≤6 groups).
-- "donut": like pie but with a hollow center showing the total. Use for a clean part-to-whole view.
-- "radial": x = category, y = measure — stylish ranking of the top groups (use for ≤7 groups).
+- "donut": like pie but with a hollow center. Use for a clean part-to-whole view.
 - "treemap": x = category, y = measure — composition/share when there are many groups.
 - "scatter": x and y both numeric columns. Shows correlation.
 - "histogram": x = a numeric column. Shows distribution.
 - "table": x = a category column, y = numeric measure with agg → a small ranked table.
 - Only use column names that exist. Pick the chart type that best fits each insight — VARY the types
-  (mix bar/hbar, line/area, donut/pie/radial/treemap) instead of using the same type repeatedly.
+  (mix bar/hbar, line/area, donut/pie/treemap) instead of using the same type repeatedly.
 - Be COMPREHENSIVE: produce 4-5 KPIs and 7-10 charts (10-14 items total). Analyze the data from many
   angles — overall totals, a breakdown for EACH important categorical column, trends over every date
   column, distributions of key numeric columns, correlations between numeric pairs, and top-N rankings.

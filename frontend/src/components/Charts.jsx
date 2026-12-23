@@ -1,23 +1,26 @@
 import {
   ResponsiveContainer, BarChart, Bar, LineChart, Line, AreaChart, Area,
   PieChart, Pie, Cell, ScatterChart, Scatter, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, RadialBarChart, RadialBar, Treemap,
+  Tooltip, Legend, Treemap,
 } from "recharts";
-import { computeChart } from "../lib/aggregate";
+import { computeChart, typesOf } from "../lib/aggregate";
+import { COLORS, PALETTE, FONT, LAYOUT, valueOf, chartType } from "../lib/look";
 
-const ACCENT = "#ec563d";
-const PALETTE = ["#ec563d", "#60a5fa", "#4ade80", "#a78bfa", "#fbbf24", "#f472b6", "#22d3ee", "#fb923c", "#a3e635", "#e879f9", "#2dd4bf", "#f87171"];
-const AXIS = { fontSize: 11, fill: "#6b7280", fontFamily: "Inter, sans-serif" };
-const GRID = "rgba(255,255,255,0.06)";
+// Draws the dashboard the way the Power BI export lays it out (lib/pbip.js): the same chart
+// types, numbers, labels, colours, font and grid. Only Power BI's own touches differ
+// (tooltips, axis tick choices, cross-filtering on click).
+
+const ACCENT = PALETTE[0];
+const AXIS = { fontSize: 11, fill: COLORS.axis, fontFamily: FONT };
 
 const fmt = (n) => {
   if (typeof n !== "number" || !Number.isFinite(n)) return n;
   const abs = Math.abs(n);
   const trim = (x) => x.toFixed(1).replace(/\.0$/, "");
   if (abs >= 1e12) return trim(n / 1e12) + "T";
-  if (abs >= 1e9)  return trim(n / 1e9) + "B";
+  if (abs >= 1e9)  return trim(n / 1e9) + "bn";
   if (abs >= 1e6)  return trim(n / 1e6) + "M";
-  if (abs >= 1e3)  return trim(n / 1e3) + "k";
+  if (abs >= 1e3)  return trim(n / 1e3) + "K";
   return Math.round(n * 100) / 100;
 };
 
@@ -28,9 +31,9 @@ const truncTick = (v) => {
 };
 
 const tooltipStyle = {
-  contentStyle: { background: "#1a1a1a", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 8, fontSize: 12, fontFamily: "Inter, sans-serif" },
-  labelStyle: { color: "#f0f0f0" },
-  itemStyle: { color: "#9ca3af" },
+  contentStyle: { background: "#1a1a1a", border: `1px solid ${COLORS.border}`, borderRadius: 6, fontSize: 12, fontFamily: FONT },
+  labelStyle: { color: COLORS.text },
+  itemStyle: { color: COLORS.muted },
 };
 
 function TreemapCell(props) {
@@ -38,10 +41,9 @@ function TreemapCell(props) {
   const show = width > 50 && height > 22;
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} fill={fill} stroke="#1a1a1a" strokeWidth={2} rx={3} />
+      <rect x={x} y={y} width={width} height={height} fill={fill} stroke={COLORS.card} strokeWidth={1} />
       {show && (
-        <text x={x + 7} y={y + 17} fill="#fff" fontSize={11} fontFamily="Inter, sans-serif" fontWeight={600}
-          style={{ pointerEvents: "none" }}>
+        <text x={x + 6} y={y + 16} fill="#fff" fontSize={11} fontFamily={FONT} style={{ pointerEvents: "none" }}>
           {String(name).length > Math.floor(width / 7) ? String(name).slice(0, Math.floor(width / 7)) + "…" : name}
         </text>
       )}
@@ -52,31 +54,30 @@ function TreemapCell(props) {
 function ChartBody({ chart }) {
   const result = chart._computed;
   if (!result) return null;
+  const label = valueOf(chart).label;
 
   if (result.kind === "kpi") {
     return (
-      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", height: "100%", padding: "8px 4px" }}>
-        <div style={{ fontSize: 34, fontWeight: 800, color: ACCENT, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontVariantNumeric: "tabular-nums", letterSpacing: "-0.01em" }}>{fmt(result.value)}</div>
-        <div style={{ fontSize: 12, color: "#6b7280", marginTop: 6, fontFamily: "Inter, sans-serif", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {chart.agg || "sum"}{chart.y ? ` · ${chart.y}` : ""}
-        </div>
+      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", height: "100%" }}>
+        <div style={{ fontSize: 30, fontWeight: 600, color: ACCENT, lineHeight: 1.1, whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{fmt(result.value)}</div>
+        <div style={{ fontSize: 12, color: COLORS.muted, marginTop: 4, maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</div>
       </div>
     );
   }
 
   const data = result.data || [];
-  if (!data.length) return <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: "#6b7280", fontSize: 12 }}>No data</div>;
+  if (!data.length) return <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", color: COLORS.axis, fontSize: 12 }}>No data</div>;
 
   if (result.kind === "bar" || result.kind === "histogram") {
     return (
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke={GRID} vertical={false} />
-          <XAxis dataKey="name" tick={AXIS} interval="preserveStartEnd" tickLine={false} axisLine={{ stroke: GRID }}
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <XAxis dataKey="name" tick={AXIS} interval="preserveStartEnd" tickLine={false} axisLine={{ stroke: COLORS.grid }}
             tickFormatter={truncTick} angle={-22} textAnchor="end" height={56} />
           <YAxis tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={48} />
           <Tooltip {...tooltipStyle} cursor={{ fill: "rgba(255,255,255,0.04)" }} formatter={(v) => fmt(v)} />
-          <Bar dataKey="value" fill={ACCENT} radius={[4, 4, 0, 0]} />
+          <Bar dataKey="value" name={label} fill={ACCENT} />
         </BarChart>
       </ResponsiveContainer>
     );
@@ -87,40 +88,31 @@ function ChartBody({ chart }) {
     return (
       <ResponsiveContainer width="100%" height="100%">
         <C data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke={GRID} vertical={false} />
-          <XAxis dataKey="name" tick={AXIS} interval="preserveStartEnd" tickLine={false} axisLine={{ stroke: GRID }}
+          <CartesianGrid stroke={COLORS.grid} vertical={false} />
+          <XAxis dataKey="name" tick={AXIS} interval="preserveStartEnd" tickLine={false} axisLine={{ stroke: COLORS.grid }}
             tickFormatter={truncTick} angle={-22} textAnchor="end" height={56} />
           <YAxis tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={48} />
           <Tooltip {...tooltipStyle} formatter={(v) => fmt(v)} />
           {result.kind === "area"
-            ? <Area type="monotone" dataKey="value" stroke={ACCENT} fill={ACCENT} fillOpacity={0.18} strokeWidth={2} />
-            : <Line type="monotone" dataKey="value" stroke={ACCENT} strokeWidth={2} dot={false} />}
+            ? <Area type="linear" dataKey="value" name={label} stroke={ACCENT} fill={ACCENT} fillOpacity={0.3} strokeWidth={2} />
+            : <Line type="linear" dataKey="value" name={label} stroke={ACCENT} strokeWidth={2} dot={false} />}
         </C>
       </ResponsiveContainer>
     );
   }
 
   if (result.kind === "pie" || result.kind === "donut") {
-    const donut = result.kind === "donut";
-    const total = data.reduce((s, d) => s + d.value, 0);
     return (
-      <div style={{ position: "relative", height: "100%" }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="46%" outerRadius="80%" innerRadius={donut ? "58%" : 0} paddingAngle={donut ? 2 : 0}>
-              {data.map((_, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} stroke="none" />)}
-            </Pie>
-            <Tooltip {...tooltipStyle} formatter={(v) => fmt(v)} />
-            <Legend wrapperStyle={{ fontSize: 11, fontFamily: "Inter, sans-serif" }} />
-          </PieChart>
-        </ResponsiveContainer>
-        {donut && (
-          <div style={{ position: "absolute", top: "46%", left: 0, right: 0, textAlign: "center", transform: "translateY(-50%)", pointerEvents: "none" }}>
-            <div style={{ fontSize: 19, fontWeight: 800, color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{fmt(total)}</div>
-            <div style={{ fontSize: 10, color: "#6b7280" }}>Total</div>
-          </div>
-        )}
-      </div>
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Legend verticalAlign="top" align="left" iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, fontFamily: FONT, paddingBottom: 6 }}
+            formatter={(v) => <span style={{ color: COLORS.muted }}>{v}</span>} />
+          <Pie data={data} dataKey="value" nameKey="name" cx="50%" cy="54%" outerRadius="78%" innerRadius={result.kind === "donut" ? "50%" : 0} isAnimationActive={false}>
+            {data.map((_, i) => <Cell key={i} fill={PALETTE[i % PALETTE.length]} stroke={COLORS.card} strokeWidth={1} />)}
+          </Pie>
+          <Tooltip {...tooltipStyle} formatter={(v) => fmt(v)} />
+        </PieChart>
+      </ResponsiveContainer>
     );
   }
 
@@ -128,25 +120,12 @@ function ChartBody({ chart }) {
     return (
       <ResponsiveContainer width="100%" height="100%">
         <BarChart data={data} layout="vertical" margin={{ top: 4, right: 14, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke={GRID} horizontal={false} />
-          <XAxis type="number" tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: GRID }} />
+          <CartesianGrid stroke={COLORS.grid} horizontal={false} />
+          <XAxis type="number" tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: COLORS.grid }} />
           <YAxis type="category" dataKey="name" tick={AXIS} width={120} tickFormatter={(v) => String(v).length > 17 ? String(v).slice(0, 16) + "…" : v} tickLine={false} axisLine={false} />
           <Tooltip {...tooltipStyle} cursor={{ fill: "rgba(255,255,255,0.04)" }} formatter={(v) => fmt(v)} />
-          <Bar dataKey="value" fill={ACCENT} radius={[0, 4, 4, 0]} />
+          <Bar dataKey="value" name={label} fill={ACCENT} />
         </BarChart>
-      </ResponsiveContainer>
-    );
-  }
-
-  if (result.kind === "radial") {
-    const top = data.slice(0, 7).map((d, i) => ({ ...d, fill: PALETTE[i % PALETTE.length] }));
-    return (
-      <ResponsiveContainer width="100%" height="100%">
-        <RadialBarChart data={top} innerRadius="22%" outerRadius="100%" startAngle={90} endAngle={-270}>
-          <RadialBar dataKey="value" cornerRadius={4} background={{ fill: "rgba(255,255,255,0.04)" }} />
-          <Tooltip {...tooltipStyle} formatter={(v) => fmt(v)} />
-          <Legend iconSize={9} layout="vertical" align="right" verticalAlign="middle" wrapperStyle={{ fontSize: 11, fontFamily: "Inter, sans-serif" }} />
-        </RadialBarChart>
       </ResponsiveContainer>
     );
   }
@@ -155,7 +134,7 @@ function ChartBody({ chart }) {
     const td = data.map((d, i) => ({ name: d.name, size: d.value, fill: PALETTE[i % PALETTE.length] }));
     return (
       <ResponsiveContainer width="100%" height="100%">
-        <Treemap data={td} dataKey="size" stroke="#1a1a1a" isAnimationActive={false} content={<TreemapCell />}>
+        <Treemap data={td} dataKey="size" stroke={COLORS.card} isAnimationActive={false} content={<TreemapCell />}>
           <Tooltip {...tooltipStyle} formatter={(v) => fmt(v)} />
         </Treemap>
       </ResponsiveContainer>
@@ -166,25 +145,32 @@ function ChartBody({ chart }) {
     return (
       <ResponsiveContainer width="100%" height="100%">
         <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke={GRID} />
-          <XAxis type="number" dataKey="x" name={chart.x} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: GRID }} />
-          <YAxis type="number" dataKey="y" name={chart.y} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={44} />
-          <Tooltip {...tooltipStyle} cursor={{ stroke: GRID }} formatter={(v) => fmt(v)} />
-          <Scatter data={data} fill={ACCENT} fillOpacity={0.55} />
+          <CartesianGrid stroke={COLORS.grid} />
+          <XAxis type="number" dataKey="x" name={`Sum of ${chart.x}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={{ stroke: COLORS.grid }} />
+          <YAxis type="number" dataKey="y" name={`Sum of ${chart.y}`} tick={AXIS} tickFormatter={fmt} tickLine={false} axisLine={false} width={44} />
+          <Tooltip {...tooltipStyle} cursor={{ stroke: COLORS.grid }} formatter={(v) => fmt(v)} />
+          <Scatter data={data} fill={ACCENT} fillOpacity={0.6} />
         </ScatterChart>
       </ResponsiveContainer>
     );
   }
 
   if (result.kind === "table") {
+    const cell = { padding: "5px 8px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 0 };
     return (
       <div style={{ overflowY: "auto", height: "100%" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, tableLayout: "fixed" }}>
+          <thead>
+            <tr style={{ borderBottom: `1px solid ${COLORS.border}` }}>
+              <th style={{ ...cell, textAlign: "left", color: COLORS.text, fontWeight: 600 }}>{chart.x}</th>
+              <th style={{ ...cell, textAlign: "right", color: COLORS.text, fontWeight: 600 }}>{label}</th>
+            </tr>
+          </thead>
           <tbody>
             {data.map((d, i) => (
-              <tr key={i} style={{ borderBottom: "1px solid var(--border)" }}>
-                <td style={{ padding: "6px 8px", color: "var(--text)" }}>{d.name}</td>
-                <td style={{ padding: "6px 8px", textAlign: "right", color: ACCENT, fontFamily: "Inter, sans-serif", fontVariantNumeric: "tabular-nums", fontWeight: 600 }}>{fmt(d.value)}</td>
+              <tr key={i} style={{ borderBottom: `1px solid ${COLORS.grid}` }}>
+                <td style={{ ...cell, color: COLORS.text }}>{d.name}</td>
+                <td style={{ ...cell, textAlign: "right", color: COLORS.text, fontVariantNumeric: "tabular-nums" }}>{fmt(d.value)}</td>
               </tr>
             ))}
           </tbody>
@@ -196,38 +182,41 @@ function ChartBody({ chart }) {
   return null;
 }
 
-export default function Charts({ spec, rows }) {
+export default function Charts({ spec, rows, columns }) {
   if (!spec?.charts?.length) return null;
 
   // Compute aggregated data for each chart once.
-  const charts = spec.charts.map((c) => ({ ...c, _computed: computeChart(c, rows) }));
+  const types = typesOf(columns);
+  const charts = spec.charts.map((c) => ({ ...c, type: chartType(c.type), _computed: computeChart(c, rows, types) }));
   const kpis = charts.filter((c) => c.type === "kpi");
   const rest = charts.filter((c) => c.type !== "kpi");
 
-  const card = { background: "var(--bg-card)", border: "1px solid var(--border)", borderRadius: 14, padding: "14px 16px", display: "flex", flexDirection: "column", minWidth: 0 };
+  const { gap, kpiHeight, chartHeight, columns: cols } = LAYOUT;
+  const card = { background: COLORS.card, border: `1px solid ${COLORS.border}`, borderRadius: 14, padding: "10px 14px", display: "flex", flexDirection: "column", minWidth: 0, fontFamily: FONT };
+  const title = { fontSize: 14, fontWeight: 600, color: COLORS.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", marginBottom: 6 };
 
   return (
-    <div>
-      {spec.title && <h2 style={{ fontSize: 18, fontWeight: 700, marginBottom: 16 }}>{spec.title}</h2>}
+    <div style={{ fontFamily: FONT }}>
+      {spec.title && <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 16 }}>{spec.title}</h2>}
 
       {/* KPIs — one full-width row, columns split evenly by count */}
       {kpis.length > 0 && (
-        <div style={{ display: "grid", gridTemplateColumns: `repeat(${kpis.length}, minmax(0, 1fr))`, gap: 14, marginBottom: 14 }}>
+        <div style={{ display: "grid", gridTemplateColumns: `repeat(${kpis.length}, minmax(0, 1fr))`, gap, marginBottom: gap }}>
           {kpis.map((chart, i) => (
-            <div key={i} style={card}>
-              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6, color: "var(--text-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{chart.title}</div>
-              <div style={{ height: 72 }}><ChartBody chart={chart} /></div>
+            <div key={i} style={{ ...card, height: kpiHeight }}>
+              <div style={{ ...title, fontSize: 13, color: COLORS.muted, marginBottom: 0 }}>{chart.title}</div>
+              <div style={{ flex: 1, minHeight: 0 }}><ChartBody chart={chart} /></div>
             </div>
           ))}
         </div>
       )}
 
       {/* Charts — fixed 3 columns */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 14 }}>
+      <div style={{ display: "grid", gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap }}>
         {rest.map((chart, i) => (
-          <div key={i} style={card}>
-            <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{chart.title}</div>
-            <div style={{ height: 260 }}><ChartBody chart={chart} /></div>
+          <div key={i} style={{ ...card, height: chartHeight }}>
+            <div style={title}>{chart.title}</div>
+            <div style={{ flex: 1, minHeight: 0 }}><ChartBody chart={chart} /></div>
           </div>
         ))}
       </div>

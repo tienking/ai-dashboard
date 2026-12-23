@@ -22,6 +22,9 @@ are parsed entirely in the browser, so your data never leaves your device.
    dashboard on request (AI returns an updated spec applied live).
 5. **Saved dashboards** — datasets + specs persist in IndexedDB (client-side only,
    0 bytes on the VPS). Reopen or delete from the start screen.
+6. **Download for Power BI** — the "↓ Power BI" button builds a Power BI Project
+   (`.pbip`, zipped) of the dashboard on the page, in the browser. See
+   [Power BI export](#power-bi-export).
 
 > Privacy/cost by design: the VPS stores no uploaded data and the AI only ever
 > receives a compact summary (schema + stats + small sample), never the full rows.
@@ -37,7 +40,8 @@ are parsed entirely in the browser, so your data never leaves your device.
 | Parsing | PapaParse (CSV) + SheetJS/xlsx (Excel) in a Web Worker |
 | Charts | Recharts · client-side aggregation engine |
 | Storage | IndexedDB (`idb`) — datasets + specs, client-side only |
-| Fonts | Inter (text/numbers) + JetBrains Mono (labels) |
+| Export | Power BI Project (PBIR report + TMDL model), zipped with `fflate` in the browser |
+| Fonts | Inter (app) · Segoe UI (dashboard, as in Power BI) · JetBrains Mono (labels) |
 | Hosting | Hostinger VPS (shared), Nginx, systemd, GitLab CI/CD |
 
 ---
@@ -66,13 +70,16 @@ ai-dashboard/
         ├── index.css        # Dark theme CSS vars + fonts
         ├── components/
         │   ├── Charts.jsx       # Recharts renderer (kpi/bar/hbar/line/area/
-        │   │                    # pie/donut/radial/treemap/scatter/histogram/table)
-        │   └── ChatPopup.jsx    # Bottom-right chatbot (Q&A + live chart edits)
+        │   │                    # pie/donut/treemap/scatter/histogram/table)
+        │   ├── ChatPopup.jsx    # Bottom-right chatbot (Q&A + live chart edits)
+        │   └── ExportPbip.jsx   # "Download for Power BI" dialog
         └── lib/
             ├── parse.js         # Promise wrapper around the parse worker
             ├── parse.worker.js  # CSV/Excel parsing off the main thread
             ├── analyze.js       # Column type inference + per-column stats
+            ├── look.js          # Shared colours, font, grid, value labels, date/bin rules
             ├── aggregate.js     # Spec → aggregated chart data (client-side)
+            ├── pbip.js          # Spec + data → zipped Power BI project
             ├── db.js            # IndexedDB save/list/get/delete
             └── ai.js            # API client (sends only schema+stats+sample)
 ```
@@ -113,14 +120,54 @@ The backend is a thin Gemini proxy — it never receives or stores raw data.
 
 ```json
 { "title": "...", "charts": [
-  { "type": "kpi|bar|hbar|line|area|pie|donut|radial|treemap|scatter|histogram|table",
+  { "type": "kpi|bar|hbar|line|area|pie|donut|treemap|scatter|histogram|table",
     "title": "...", "x": "<col>", "y": "<col>", "agg": "sum|avg|count|min|max",
     "limit": 12, "bins": 20 }
 ]}
 ```
 
 The AI generates a comprehensive dashboard (4-5 KPIs + 7-10 varied charts) and the
-chatbot can return an updated spec to edit it live.
+chatbot can return an updated spec to edit it live. Every type has a Power BI twin;
+`radial` was dropped in v1.2.0 (Power BI has none) and old saved specs show it as `hbar`.
+
+---
+
+## Power BI export
+
+The web dashboard and the downloaded project are built from the same rules (`lib/look.js`),
+so what the page shows is what Power BI shows: the same charts, numbers, layout and colours.
+
+| Web chart | Power BI visual | Fields |
+|-----------|-----------------|--------|
+| kpi | Card (`cardVisual`) | Data = value |
+| bar / hbar | Clustered column / bar | Category = x, Y = value |
+| line / area | Line / Area | Category = x, Y = value |
+| pie / donut | Pie / Donut (legend on top, no labels) | Category = x, Y = value |
+| treemap | Treemap | Group = x, Values = value |
+| table | Table (`tableEx`) | x + value |
+| scatter | Scatter, one point per row | Details = hidden `Row`, X / Y = Sum |
+| histogram | Clustered column on a `<x> (bins)` calculated column | Y = count |
+
+- **Values** are aggregations of a column, named like Power BI names them: `Sum of x`,
+  `Average of x`, `Min of x`, `Max of x`; `count` is `Count of rows` (count of the hidden
+  `Row` index column).
+- **Same rules on both sides:** rows with a blank category are left out (a "not blank"
+  visual filter), grouped charts keep the top N groups by value (a Top N visual filter, only
+  when there are more groups), dates group by day and show as `yyyy-mm-dd` (Auto date/time
+  is off), histogram bins are labelled by their start, rounded alike, empty bins not shown.
+- **Layout:** one page 1280 px wide, KPI cards in one row, then charts in 3 columns; the
+  page grows with the number of charts (Fit to width).
+- **Theme:** `StaticResources/RegisteredResources/AIDashboardTheme.json` carries the page
+  colours (dark, orange accent), series colours in the web's order, and Segoe UI.
+- **Data, the user's choice:**
+  - *inside the project*: the cleaned rows, deflate-compressed + base64 in the M query
+    (`Binary.Decompress(..., Compression.Deflate)` + `Json.Document`), like Power BI's
+    "Enter data". Heavy above ~50k rows, so the dialog suggests the CSV option then;
+  - *separate `data.csv`*: the M query reads it from the `DataFile` parameter, which the
+    user points to the file once (steps in the zip's `README.txt`).
+- **What differs:** Power BI's tooltips and axis ticks, cross-filtering on click (web: none),
+  and line/area date axes are continuous in Power BI (gaps between dates show as distance).
+- Needs Power BI Desktop (Windows). After opening, Refresh loads the data.
 
 Requires `GEMINI_API_KEY` in `.env` (reuses the tienmai-space key). Model is set via
 `GEMINI_MODEL` (default `gemini-3.6-flash`). Optional `GEMINI_BASE_URL` / `GEMINI_RELAY_TOKEN` send the calls

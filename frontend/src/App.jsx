@@ -4,6 +4,7 @@ import { saveDataset, listDatasets, getDataset, deleteDataset } from "./lib/db";
 import { generateDashboard } from "./lib/ai";
 import Charts from "./components/Charts";
 import ChatPopup from "./components/ChatPopup";
+import ExportPbip from "./components/ExportPbip";
 
 export default function App() {
   const [dataset, setDataset] = useState(null);
@@ -13,6 +14,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [saved, setSaved] = useState([]);
+  const [exporting, setExporting] = useState(false);
   const fileRef = useRef(null);
 
   const refreshSaved = useCallback(() => { listDatasets().then(setSaved).catch(() => {}); }, []);
@@ -179,10 +181,16 @@ export default function App() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <h2 style={{ fontSize: 13, fontFamily: "var(--font-mono)", color: "var(--text-muted)", letterSpacing: "0.06em" }}>DASHBOARD (AI)</h2>
                 {spec && !generating && (
-                  <button onClick={() => runGenerate(dataset)}
-                    style={{ fontSize: 12, color: "var(--text-muted)", background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontFamily: "var(--font-display)" }}>
-                    ↻ Regenerate
-                  </button>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button onClick={() => setExporting(true)} title="Download this dashboard as a Power BI project (.pbip)"
+                      style={{ fontSize: 12, color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid var(--accent-border)", borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontFamily: "var(--font-display)" }}>
+                      ↓ Power BI
+                    </button>
+                    <button onClick={() => runGenerate(dataset)}
+                      style={{ fontSize: 12, color: "var(--text-muted)", background: "none", border: "1px solid var(--border)", borderRadius: 8, padding: "5px 12px", cursor: "pointer", fontFamily: "var(--font-display)" }}>
+                      ↻ Regenerate
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -193,7 +201,7 @@ export default function App() {
                 </div>
               )}
 
-              {!generating && spec && <Charts spec={spec} rows={dataset.rows} />}
+              {!generating && spec && <Charts spec={spec} rows={dataset.rows} columns={dataset.columns} />}
 
               {!generating && !spec && (
                 <div style={{ padding: "24px 0" }}>
@@ -234,6 +242,7 @@ export default function App() {
       </main>
 
       {dataset && <ChatPopup dataset={dataset} spec={spec} onSpecUpdate={applySpec} />}
+      {exporting && dataset && spec && <ExportPbip dataset={dataset} spec={spec} onClose={() => setExporting(false)} />}
     </div>
   );
 }
