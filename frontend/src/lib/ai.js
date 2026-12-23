@@ -35,10 +35,16 @@ async function post(path, body) {
  * → { spec } or { questions: [{ id, question, options }] } (only when allowQuestions and the
  * request needs clarifying). answers: [{ question, answer }].
  */
-export function generateDashboard(model, { request = "", answers = [], allowQuestions = true } = {}) {
-  return post("generate", { ...summary(model), request, answers, allow_questions: allowQuestions });
+export function generateDashboard(model, { request = "", answers = [], allowQuestions = true, language = "en" } = {}) {
+  return post("generate", { ...summary(model), request, answers, allow_questions: allowQuestions, language });
 }
 
-export function chatAboutData(model, message, currentSpec, history, request = "") {
-  return post("chat", { ...summary(model), message, current_spec: currentSpec, history, request }); // { reply, spec }
+export function chatAboutData(model, message, currentSpec, history, request = "", language = "en") {
+  return post("chat", { ...summary(model), message, current_spec: currentSpec, history, request, language }); // { reply, spec }
+}
+
+/** The spec with its dashboard and chart titles in another language; same charts. Sends titles only. */
+export async function retitle(spec, language) {
+  const out = await post("titles", { language, title: spec.title || "", charts: spec.charts.map((c) => c.title || "") });
+  return { ...spec, title: out.title, charts: spec.charts.map((c, i) => ({ ...c, title: out.charts[i] })) };
 }

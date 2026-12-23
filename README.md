@@ -27,17 +27,22 @@ never leaves your device.
    today?), the AI first asks 1–3 questions **with ready answers to click** (A / B / C, no
    typing), in the request's language; "Skip" lets the AI decide. The request and answers
    are shown above the dashboard; ✎ Edit → Rebuild changes them.
-4. **AI dashboard** — per table: schema + stats + a 30-row sample, plus the links, the
+4. **Dashboard language** (dropdown: English / Vietnamese, the last pick is remembered) —
+   the language of the dashboard title and chart titles, whatever the request's language.
+   The data is never translated: axes, values, table headers and filters show it as it is
+   in the files. Changing it on a finished dashboard rewrites only the titles (only the
+   titles go to the AI); the charts stay the same.
+5. **AI dashboard** — per table: schema + stats + a 30-row sample, plus the links, the
    request and today's date go to Gemini, which returns a dashboard spec (charts, columns,
-   aggregations, filters; titles in the request's language). It may also propose a link the
+   aggregations, filters; titles in the dashboard language). It may also propose a link the
    app missed; the app takes it only if the data agrees. The frontend checks the spec
    against the model (charts that don't fit are left out, with a note), aggregates the full
    data client-side and renders with Recharts.
-5. **Chatbot** (bottom-right) — answers questions about the data and can modify the
+6. **Chatbot** (bottom-right) — answers questions about the data and can modify the
    dashboard on request (AI returns an updated spec applied live).
-6. **Saved dashboards** — datasets + specs persist in IndexedDB (client-side only,
+7. **Saved dashboards** — datasets + specs persist in IndexedDB (client-side only,
    0 bytes on the VPS). Reopen or delete from the start screen.
-7. **Download for Power BI** — the "↓ Power BI" button builds a Power BI Project
+8. **Download for Power BI** — the "↓ Power BI" button builds a Power BI Project
    (`.pbip`, zipped) of the dashboard on the page, in the browser. See
    [Power BI export](#power-bi-export).
 
@@ -129,6 +134,9 @@ npm run dev                              # proxies /api/ to http://127.0.0.1:800
 | GET | `/api/ai-dashboard/health` | Health check → `{status, service}` |
 | POST | `/api/ai-dashboard/generate` | tables (schema+stats+sample) + links + request/answers → `{spec}` or `{questions}` |
 | POST | `/api/ai-dashboard/chat` | Q&A about the data; may return an updated spec |
+| POST | `/api/ai-dashboard/titles` | titles + language → the same titles in that language |
+
+`generate` and `chat` take `language` (`en` / `vi`): the dashboard language of the titles.
 
 All routes are namespaced under `/api/ai-dashboard/` so Nginx can route this
 project's API to port 8002 without clashing with other projects on the domain.

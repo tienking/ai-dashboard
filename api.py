@@ -26,9 +26,28 @@ class Relationship(BaseModel):
     from_: Dict[str, str] = Field(alias="from")   # {table, column} on the many side
     to: Dict[str, str]                             # {table, column}, unique key
 
+# Dashboard language (user's pick): the dashboard title and chart titles are written in it.
+# The data — table/column names and values — is never translated.
+LANGUAGES = {"en": "English", "vi": "Vietnamese"}
+
+def _language(code: str) -> str:
+    return LANGUAGES.get((code or "en").lower(), "English")
+
+def _title_rule(code: str) -> str:
+    name = _language(code)
+    return (
+        f"Write the dashboard title and every chart title in {name}, whatever the language of the "
+        f"request or the data, so they read naturally in {name}: a column is named by its meaning in "
+        f"{name} (\"Doanh thu\" → \"Revenue\" in English, \"Revenue\" → \"Doanh thu\" in Vietnamese); "
+        f"never write refs, dots or brackets in a title. Data values named in a title (product, company, "
+        f"file names, codes) stay as they are. Never translate the data itself: table names, column refs "
+        f"(Table[Column]) and filter values in the spec stay exactly as they are in the data."
+    )
+
 class GenerateRequest(BaseModel):
     tables: List[TableInfo]
     relationships: List[Relationship] = []
+    language: str = "en"                     # dashboard language (titles only)
     request: str = ""                        # what the user wants, in their own words
     answers: List[Dict[str, Any]] = []       # [{question, answer}] from the clarifying page
     allow_questions: bool = True             # false after the user answered once
@@ -37,9 +56,15 @@ class ChatRequest(BaseModel):
     message: str
     tables: List[TableInfo]
     relationships: List[Relationship] = []
+    language: str = "en"                     # dashboard language for titles of an updated spec
     request: str = ""
     current_spec: Optional[Dict[str, Any]] = None
     history: Optional[List[Dict[str, str]]] = None   # [{role, content}]
+
+class TitlesRequest(BaseModel):
+    language: str                            # target dashboard language
+    title: str = ""
+    charts: List[str] = []                   # chart titles, in order
 
 # ── Dashboard spec contract (shared with the frontend: lib/model.js, aggregate.js, pbip.js) ──
 
@@ -160,10 +185,7 @@ async def generate(req: GenerateRequest):
         raise HTTPException(status_code=422, detail="No data.")
     has_request = bool(req.request.strip())
     ask = req.allow_questions and has_request and not req.answers
-    lang = (
-        "Write the dashboard and chart titles in the same language as the user's request."
-        if has_request else "Write the dashboard and chart titles in English."
-    )
+    lang = _title_rule(req.language)
     focus = (
         "Build the dashboard around the user's request: its charts, KPIs and filters must answer it first "
         "(use dashboard filters for a period or a subset it names), then add related views. "
@@ -215,7 +237,8 @@ async def chat(req: ChatRequest):
         "filter, sort, etc.), return an UPDATED full dashboard spec.\n\n"
         "ALWAYS respond with ONLY valid JSON, no other text:\n"
         '{ "reply": "<your conversational answer>", "spec": <updated dashboard spec> | null }\n'
-        "Set \"spec\" to null when the user is only asking for information (not changing the dashboard).\n\n"
+        "Set \"spec\" to null when the user is only asking for information (not changing the dashboard).\n"
+        f"In an updated spec: {_title_rule(req.language)}\n\n"
         f"Dashboard spec format:\n{SPEC_DOC}"
     )
     data_ctx = _build_data_context(req.tables, req.relationships, req.request)
@@ -239,3 +262,32 @@ async def chat(req: ChatRequest):
     except Exception as e:
         print(f"chat error: {e}")
         return {"reply": "Something went wrong. Please try again.", "spec": None}
+
+@router.post("/api/ai-dashboard/titles")
+async def titles(req: TitlesRequest):
+    """Rewrite a dashboard's title and chart titles in another dashboard language, keeping the
+    charts. Column names and data values inside the titles stay as they are."""
+    name = _language(req.language)
+    items = [req.title] + list(req.charts)
+    prompt = (
+        f"Translate these dashboard titles into {name}. Keep the meaning and keep them short. "
+        "Data values (e.g. product, company or file names, codes, dates) stay "
+        "exactly as written; words that name what a column measures or groups by are translated like "
+        "any other word. A title already in " + name + " stays as it is.\n"
+        'Return ONLY valid JSON: { "titles": [<string>, ...] } with exactly '
+        f"{len(items)} items, in the same order.\n\n" + json.dumps(items, ensure_ascii=False)
+    )
+    try:
+        resp = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=[types.Content(role="user", parts=[types.Part(text=prompt)])],
+            config=types.GenerateContentConfig(temperature=0.2),
+        )
+        out = _extract_json(resp.text).get("titles")
+    except Exception as e:
+        print(f"titles error: {e}")
+        out = None
+    if not isinstance(out, list) or len(out) != len(items) or not all(isinstance(t, str) and t.strip() for t in out):
+        raise HTTPException(status_code=500, detail="Couldn't change the dashboard language. Please try again.")
+    return {"title": out[0].strip(), "charts": [t.strip() for t in out[1:]]}
+

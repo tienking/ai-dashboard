@@ -3,7 +3,8 @@ import { parseFile } from "./lib/parse";
 import { combine, modelOf, acceptLinks } from "./lib/combine";
 import { makeModel, cleanSpec } from "./lib/model";
 import { saveDataset, listDatasets, getDataset, deleteDataset } from "./lib/db";
-import { generateDashboard } from "./lib/ai";
+import { generateDashboard, retitle } from "./lib/ai";
+import { LANGUAGES, lastLanguage, rememberLanguage, languageOf } from "./lib/lang";
 import Charts from "./components/Charts";
 import ChatPopup from "./components/ChatPopup";
 import ExportPbip from "./components/ExportPbip";
@@ -18,6 +19,17 @@ const label = { fontSize: 12, fontFamily: "var(--font-mono)", color: "var(--text
 const textarea = { width: "100%", minHeight: 76, resize: "vertical", padding: "10px 12px", borderRadius: 10, border: "1px solid var(--border-hover)", background: "var(--bg-card)", color: "var(--text)", fontSize: 13, lineHeight: 1.6, fontFamily: "var(--font-display)", outline: "none" };
 
 const fileId = () => crypto.randomUUID();
+const select = { fontSize: 12, padding: "5px 8px", borderRadius: 8, border: "1px solid var(--border-hover)", background: "var(--bg-card)", color: "var(--text)", fontFamily: "var(--font-display)", cursor: "pointer", outline: "none" };
+
+// Dashboard language: titles of the dashboard and its charts only, never the data.
+function LanguageSelect({ value, onChange, disabled, id }) {
+  return (
+    <select id={id} value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled}
+      title="Language of the dashboard title and chart titles (your data isn't translated)" style={{ ...select, opacity: disabled ? 0.6 : 1 }}>
+      {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+    </select>
+  );
+}
 const datasetName = (names) => (names.length === 1 ? names[0] : `${names[0]} + ${names.length - 1} more`);
 
 function Spinner({ size = 22 }) {
@@ -28,6 +40,7 @@ export default function App() {
   // start screen
   const [staged, setStaged] = useState([]); // [{ id, name, status: parsing|ok|error, parts, error }]
   const [request, setRequest] = useState("");
+  const [language, setLanguage] = useState(lastLanguage);
   const [dragOver, setDragOver] = useState(false);
   const [saved, setSaved] = useState([]);
   const fileRef = useRef(null);
@@ -41,6 +54,8 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
+  const [draftLang, setDraftLang] = useState("en");
+  const [retitling, setRetitling] = useState(false);
   const [previewTable, setPreviewTable] = useState(0);
 
   const model = useMemo(() => (dataset ? makeModel(modelOf(dataset)) : null), [dataset]);
@@ -63,15 +78,16 @@ export default function App() {
   const parsing = staged.some((f) => f.status === "parsing");
 
   // ── AI ──
-  // ds: the dataset; opts: { request, answers, allowQuestions }
+  // ds: the dataset; opts: { request, answers, allowQuestions, language? } (language: the dataset's)
   const runGenerate = useCallback(async (ds, opts) => {
     setGenerating(true); setError(""); setNote(""); setQuestions(null);
     // the request being worked on is the dataset's request from now on (answers go with it)
-    ds = { ...ds, request: opts.request || "" };
+    const lang = opts.language || languageOf(ds);
+    ds = { ...ds, request: opts.request || "", language: lang };
     setDataset(ds);
     try {
       let m = makeModel(modelOf(ds));
-      const out = await generateDashboard(m, opts);
+      const out = await generateDashboard(m, { ...opts, language: lang });
       if (out.questions?.length) {
         setQuestions(out.questions);
         setSpec(null);
@@ -104,7 +120,8 @@ export default function App() {
     try {
       const { tables, relationships } = combine(ready.flatMap((f) => f.parts));
       const names = ready.map((f) => f.name);
-      const ds = { id: crypto.randomUUID(), name: datasetName(names), files: names, createdAt: Date.now(), tables, relationships, request: request.trim(), answers: [] };
+      const ds = { id: crypto.randomUUID(), name: datasetName(names), files: names, createdAt: Date.now(), tables, relationships, request: request.trim(), answers: [], language };
+      rememberLanguage(language);
       await saveDataset(ds);
       setDataset(ds); setSpec(null); setPreviewTable(0);
       setStaged([]); setRequest("");
@@ -113,7 +130,25 @@ export default function App() {
     } catch (e) {
       setError(e.message || "Couldn't combine the files.");
     }
-  }, [ready, parsing, request, refreshSaved, runGenerate]);
+  }, [ready, parsing, request, language, refreshSaved, runGenerate]);
+
+  // Another dashboard language: same charts, titles rewritten (only the titles go to the AI).
+  const changeLanguage = useCallback(async (lang) => {
+    if (!dataset || lang === languageOf(dataset)) return;
+    rememberLanguage(lang);
+    if (!spec) { const next = { ...dataset, language: lang }; setDataset(next); saveDataset(next); return; }
+    setRetitling(true); setError("");
+    try {
+      const nextSpec = await retitle(spec, lang);
+      const next = { ...dataset, language: lang, spec: nextSpec };
+      setSpec(nextSpec); setDataset(next);
+      await saveDataset(next);
+      refreshSaved();
+    } catch (e) {
+      setError("AI: " + (e.message || "couldn't change the dashboard language."));
+    }
+    setRetitling(false);
+  }, [dataset, spec, refreshSaved]);
 
   const answer = (answers) => runGenerate(dataset, { request: dataset.request, answers, allowQuestions: false });
 
@@ -217,6 +252,12 @@ export default function App() {
               </p>
             </div>
 
+            <div style={{ marginTop: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+              <label htmlFor="language" style={label}>DASHBOARD LANGUAGE</label>
+              <LanguageSelect id="language" value={language} onChange={setLanguage} />
+              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>For the dashboard and chart titles — your data stays as it is.</span>
+            </div>
+
             <div style={{ marginTop: 18, display: "flex", alignItems: "center", gap: 12 }}>
               <button onClick={build} disabled={!ready.length || parsing}
                 style={{ ...primary, opacity: !ready.length || parsing ? 0.5 : 1, cursor: !ready.length || parsing ? "default" : "pointer" }}>
@@ -290,10 +331,12 @@ export default function App() {
               {editing ? (
                 <>
                   <textarea value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={`What dashboard do you want? ${EXAMPLES}`} style={{ ...textarea, minHeight: 64 }} autoFocus />
-                  <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                    <button onClick={() => { setEditing(false); runGenerate({ ...dataset, request: draft.trim() }, { request: draft.trim(), answers: [], allowQuestions: true }); }}
+                  <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <button onClick={() => { setEditing(false); rememberLanguage(draftLang); runGenerate({ ...dataset, request: draft.trim() }, { request: draft.trim(), answers: [], allowQuestions: true, language: draftLang }); }}
                       disabled={generating} style={{ ...primary, fontSize: 12, padding: "6px 14px" }}>✦ Rebuild</button>
                     <button onClick={() => setEditing(false)} style={btn}>Cancel</button>
+                    <span style={{ ...label, fontSize: 11, marginLeft: 6 }}>DASHBOARD LANGUAGE</span>
+                    <LanguageSelect value={draftLang} onChange={setDraftLang} />
                   </div>
                 </>
               ) : (
@@ -309,7 +352,7 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                  <button onClick={() => { setDraft(dataset.request || ""); setEditing(true); }} disabled={generating} style={btn}>✎ Edit</button>
+                  <button onClick={() => { setDraft(dataset.request || ""); setDraftLang(languageOf(dataset)); setEditing(true); }} disabled={generating} style={btn}>✎ Edit</button>
                 </div>
               )}
             </div>
@@ -319,7 +362,9 @@ export default function App() {
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
                 <h2 style={{ ...label, fontSize: 13 }}>DASHBOARD (AI)</h2>
                 {spec && !generating && (
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    {retitling && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>Translating titles…</span>}
+                    <LanguageSelect value={languageOf(dataset)} onChange={changeLanguage} disabled={retitling} />
                     <button onClick={() => setExporting(true)} title="Download this dashboard as a Power BI project (.pbip)"
                       style={{ ...btn, color: "var(--accent)", background: "var(--accent-dim)", border: "1px solid var(--accent-border)" }}>
                       ↓ Power BI
@@ -398,7 +443,7 @@ export default function App() {
         )}
       </main>
 
-      {dataset && model && <ChatPopup model={model} request={dataset.request || ""} spec={spec} onSpecUpdate={applySpec} />}
+      {dataset && model && <ChatPopup model={model} request={dataset.request || ""} language={languageOf(dataset)} spec={spec} onSpecUpdate={applySpec} />}
       {exporting && dataset && spec && <ExportPbip dataset={{ ...modelOf(dataset), name: dataset.name, rowCount: totalRows }} spec={spec} onClose={() => setExporting(false)} />}
     </div>
   );
